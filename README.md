@@ -90,6 +90,9 @@ cd discord-downloader-bot
 ./setup.sh
 ```
 
+**Free hosting on WispByte** (or another Python hosting panel): see
+[Free hosting on WispByte](#free-hosting-on-wispbyte) below.
+
 **Docker** (it includes ffmpeg)
 
 ```bash
@@ -157,6 +160,7 @@ useful ones:
 | `OVERSIZE_FALLBACK` | `none` | What to do with files that are still too big, see below |
 | `MAX_FILES_PER_JOB` | `300` | Maximum number of files from one link |
 | `MAX_CONCURRENT_JOBS` | `2` | Downloads running at the same time |
+| `LOW_RESOURCES` | `false` | Gentle settings for small free hosts (512 MB RAM / 1 GB disk) |
 
 To find an ID, turn on *Discord Settings → Advanced → Developer Mode*, then
 right-click a user, role or channel and choose **Copy ID**.
@@ -188,6 +192,38 @@ using a "Get cookies.txt" browser extension, then set `YTDLP_COOKIES` and/or
 `GALLERY_DL_COOKIES` to its path.
 
 ---
+
+## Free hosting on WispByte
+
+[WispByte](https://wispbyte.com) has a free plan (512 MB RAM, 1 GB disk) that can run
+this bot. You have to log in to WispByte at least once every two weeks to keep it.
+
+1. Create a server and choose **Python** (version 3.10 or newer).
+2. In the server's **Startup** settings fill in:
+
+   | Field | Value |
+   |---|---|
+   | Git Repo Address | `https://github.com/knot687-crypto/CLAUDE.md.git` |
+   | Branch | `claude/discord-file-download-bot-uk7rm1` |
+   | App py file / startup file | `main.py` |
+   | Requirements file | `requirements.txt` |
+   | Auto Update | On (gets fixes on every restart) |
+   | User Uploaded Files | Off |
+
+   If the files don't show up in **Files**, use **Settings → Reinstall Server**.
+3. In **Files** create a file named `.env` containing:
+
+   ```
+   DISCORD_TOKEN=paste-your-bot-token-here
+   LOW_RESOURCES=true
+   ```
+4. Press **Start** in the **Console**. The first start takes a few minutes (it installs
+   the packages and a bundled ffmpeg). When `Logged in as …` appears, open the
+   `Invite link:` printed in the console to add the bot to your server.
+
+With `LOW_RESOURCES=true` the bot runs one download at a time and skips files over
+250 MB, so it never fills the small disk. Video compression works, but is slower than
+on a PC. These settings work the same on any similar panel (Pterodactyl-based hosts).
 
 ## Running 24/7
 
@@ -233,7 +269,7 @@ and prints the invite link.
 | MEGA: "transfer quota exceeded" | MEGA allows free users a few GB per IP address every few hours. Wait and try again. |
 | cloud.mail.ru: "refused the download (HTTP 404)" | The link reached its download limit or the file was removed. cloud.mail.ru download tokens are tied to your IP. The bot retries with new tokens, but VPNs/proxies that change IP on every connection can cause this. |
 | Bunkr / another site suddenly fails | Sites change often. Restart the bot, or run `/update`: gallery-dl and yt-dlp then get the latest fixes. |
-| Videos aren't compressed | Install ffmpeg (Step 2) and restart. `/status` shows whether it was found. |
+| Videos aren't compressed | The bot installs a bundled ffmpeg on its first start (`AUTO_INSTALL_FFMPEG`). If that failed, install ffmpeg yourself (Step 2) and restart. `/status` shows which ffmpeg is used. |
 | YouTube links fail | yt-dlp needs a JavaScript runtime for YouTube: install [Deno](https://deno.com) and restart. |
 | "too big for Discord" | See [Large files](#large-files). |
 
@@ -244,7 +280,7 @@ to a file, and `LOG_LEVEL=DEBUG` for more detail.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                   # 93 offline tests
+pytest                                   # 99 offline tests
 DLBOT_LIVE=1 pytest tests/test_live.py   # optional checks against the real sites
 ```
 

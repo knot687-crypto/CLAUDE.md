@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import importlib.metadata
 import logging
 import shutil
+import site
 import subprocess
 import sys
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .config import Settings
 
 log = logging.getLogger(__name__)
 
 UPDATE_PACKAGES = ("gallery-dl", "yt-dlp")
-_PIP = [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check",
-        "--no-input", "--quiet", *UPDATE_PACKAGES]
+_PIP_INSTALL = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                "--no-input", "--quiet", "--no-cache-dir"]
+_PIP = [*_PIP_INSTALL, "--upgrade", *UPDATE_PACKAGES]
 
 
 def package_version(name: str) -> str | None:
@@ -35,13 +42,57 @@ def ffmpeg_version(ffmpeg: str = "ffmpeg") -> str | None:
     return parts[2] if len(parts) > 2 else (first or None)
 
 
-def versions() -> dict[str, str | None]:
+def versions(settings: Optional[Settings] = None) -> dict[str, str | None]:
+    ffmpeg_exe = None
+    if settings is not None:
+        from .media import ffmpeg_tools
+
+        ffmpeg_exe = ffmpeg_tools(settings)[0]
+    ffmpeg_info = ffmpeg_version(ffmpeg_exe or "ffmpeg")
+    if ffmpeg_info and ffmpeg_exe and "imageio_ffmpeg" in ffmpeg_exe:
+        ffmpeg_info += " (bundled)"
     return {
         "discord.py": package_version("discord.py"),
         "gallery-dl": package_version("gallery-dl") or package_version("gallery_dl"),
         "yt-dlp": package_version("yt-dlp") or package_version("yt_dlp"),
-        "ffmpeg": ffmpeg_version(),
+        "ffmpeg": ffmpeg_info,
     }
+
+
+def ensure_ffmpeg(settings: Settings) -> Optional[str]:
+    """Make sure ffmpeg is available. If it isn't installed, install the pip package
+    ``imageio-ffmpeg``, which contains a complete ffmpeg (no admin rights needed - handy
+    on Windows and on hosting panels). Returns the ffmpeg path, or ``None``."""
+    from . import media
+
+    found = media.ffmpeg_tools(settings)[0]
+    if found or not settings.auto_install_ffmpeg:
+        return found
+    log.info("ffmpeg isn't installed - installing a bundled copy (imageio-ffmpeg, about "
+             "165 MB on disk). This happens only once…")
+    try:
+        result = subprocess.run([*_PIP_INSTALL, "imageio-ffmpeg"], capture_output=True,
+                                text=True, timeout=900)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("Could not install imageio-ffmpeg: %s", exc)
+        return None
+    if result.returncode != 0:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        log.warning("Could not install imageio-ffmpeg: %s", lines[-1] if lines else "pip failed")
+        return None
+    importlib.invalidate_caches()
+    try:
+        importlib.import_module("imageio_ffmpeg")
+    except ImportError:  # installed into the user site, which wasn't on sys.path yet
+        site.addsitedir(site.getusersitepackages())
+        importlib.invalidate_caches()
+    media.reset_tool_cache()
+    found = media.ffmpeg_tools(settings)[0]
+    if found:
+        log.info("Using the bundled ffmpeg: %s", found)
+    else:
+        log.warning("imageio-ffmpeg has no ffmpeg for this system - video compression is off")
+    return found
 
 
 def update_tools_sync(timeout: int = 240) -> bool:

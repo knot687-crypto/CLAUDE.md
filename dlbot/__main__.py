@@ -55,10 +55,14 @@ def run_bot() -> int:
     settings.download_dir.mkdir(parents=True, exist_ok=True)
     clean_old_downloads(settings.download_dir)
 
-    if settings.auto_update_tools:
-        from .tools import update_tools_sync
+    from .tools import ensure_ffmpeg, update_tools_sync
 
+    if settings.auto_update_tools:
         update_tools_sync()
+    ensure_ffmpeg(settings)
+    if settings.low_resources:
+        log.info("LOW_RESOURCES mode: %d download(s) at a time, files up to %d MB",
+                 settings.max_concurrent_jobs, settings.max_file_size // (1024 * 1024))
 
     import discord
 

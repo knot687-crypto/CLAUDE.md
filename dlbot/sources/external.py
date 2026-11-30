@@ -13,9 +13,6 @@ from typing import TYPE_CHECKING, Optional
 if TYPE_CHECKING:
     from ..jobs import Job
 
-CHUNK_SIZE = 10
-"""Items fetched per tool run, so big albums never pile up on disk."""
-
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 

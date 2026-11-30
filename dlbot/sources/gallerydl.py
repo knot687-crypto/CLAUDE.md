@@ -18,7 +18,7 @@ from ..errors import NotHandled, SourceError
 from ..models import LocalFile
 from ..utils import ensure_extension
 from .base import Source
-from .external import CHUNK_SIZE, ToolOutput, clean_line, stop_process, tool_env, watch_partial_files
+from .external import ToolOutput, clean_line, stop_process, tool_env, watch_partial_files
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -91,7 +91,7 @@ class GalleryDLSource(Source):
             remaining = job.settings.max_files_per_job - job.files_seen
             if remaining <= 0:
                 return
-            end = start + min(CHUNK_SIZE, remaining) - 1
+            end = start + min(job.settings.tool_chunk_size, remaining) - 1
             job.progress.set_stage(
                 "⬇️ Downloading…" if start == 1 else f"⬇️ Downloading items {start}–{end}…")
             output = ToolOutput()

@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, AsyncIterator, Optional
 
 from ..errors import NotHandled, SourceError
+from ..media import ffmpeg_tools
 from ..models import LocalFile
 from ..utils import ensure_extension
 from .base import Source
-from .external import CHUNK_SIZE, ToolOutput, clean_line, stop_process, tool_env
+from .external import ToolOutput, clean_line, stop_process, tool_env
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -89,8 +90,9 @@ class YtDlpSource(Source):
             "--concurrent-fragments", "4",
             "--no-mtime", "--windows-filenames", "--no-overwrites",
         ]
-        if settings.ffmpeg_path != "ffmpeg":
-            command += ["--ffmpeg-location", settings.ffmpeg_path]
+        ffmpeg_exe = ffmpeg_tools(settings)[0]
+        if ffmpeg_exe:
+            command += ["--ffmpeg-location", ffmpeg_exe]
         if settings.ytdlp_cookies:
             command += ["--cookies", settings.ytdlp_cookies]
         return command + ["--", url]
@@ -103,7 +105,7 @@ class YtDlpSource(Source):
             remaining = job.settings.max_files_per_job - job.files_seen
             if remaining <= 0:
                 return
-            end = start + min(CHUNK_SIZE, remaining) - 1
+            end = start + min(job.settings.tool_chunk_size, remaining) - 1
             job.progress.set_stage("⬇️ Downloading…")
             output = ToolOutput()
             state = {"entries": None}

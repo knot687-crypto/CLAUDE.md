@@ -57,11 +57,13 @@ def run_check() -> int:
         return 1
 
     print("\nTools")
-    for name, version in versions().items():
+    for name, version in versions(settings).items():
         if version:
             line(OK, f"{name} {version}")
         elif name == "ffmpeg":
-            line(WARN, "ffmpeg not found - large videos can't be compressed (see README)")
+            line(WARN, "ffmpeg not found yet - the bot installs a bundled copy on its first start"
+                       if settings.auto_install_ffmpeg else
+                       "ffmpeg not found - large videos can't be compressed (see README)")
         else:
             line(BAD, f"{name} is not installed - run: pip install -r requirements.txt")
 

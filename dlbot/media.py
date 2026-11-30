@@ -9,7 +9,9 @@ import functools
 import json
 import logging
 import os
+import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Union
 
@@ -30,37 +32,63 @@ CONVERT_IMAGE = {".bmp", ".tif", ".tiff", ".jfif", ".heic", ".heif"}
 SIZE_MARGIN = 0.96  # aim slightly below the limit; containers add overhead
 
 
-@functools.lru_cache(maxsize=4)
-def ffmpeg_available(ffmpeg: str, ffprobe: str) -> bool:
-    return bool(shutil.which(ffmpeg) and shutil.which(ffprobe))
+# ------------------------------------------------------------- finding ffmpeg
+
+@functools.lru_cache(maxsize=8)
+def _resolve_tools(ffmpeg: str, ffprobe: str) -> tuple[Optional[str], Optional[str]]:
+    """Locate ffmpeg (system install first, then the pip package ``imageio-ffmpeg``)
+    and ffprobe (optional - without it, video details are read from ffmpeg's output)."""
+    ffmpeg_exe = shutil.which(ffmpeg)
+    if ffmpeg_exe is None:
+        try:
+            import imageio_ffmpeg
+
+            candidate = imageio_ffmpeg.get_ffmpeg_exe()
+            if candidate and os.path.isfile(candidate):
+                ffmpeg_exe = candidate
+        except Exception:  # noqa: BLE001 - not installed or no binary for this platform
+            ffmpeg_exe = None
+    ffprobe_exe = shutil.which(ffprobe)
+    if ffprobe_exe is None and ffmpeg_exe:
+        sibling = Path(ffmpeg_exe).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        if sibling.is_file():
+            ffprobe_exe = str(sibling)
+    return ffmpeg_exe, ffprobe_exe
+
+
+def ffmpeg_tools(settings: Settings) -> tuple[Optional[str], Optional[str]]:
+    """``(ffmpeg, ffprobe)`` executables; either can be ``None``."""
+    return _resolve_tools(settings.ffmpeg_path, settings.ffprobe_path)
+
+
+def ffmpeg_available(ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> bool:
+    return _resolve_tools(ffmpeg, ffprobe)[0] is not None
 
 
 def has_ffmpeg(settings: Settings) -> bool:
-    return ffmpeg_available(settings.ffmpeg_path, settings.ffprobe_path)
+    return ffmpeg_tools(settings)[0] is not None
+
+
+def reset_tool_cache() -> None:
+    _resolve_tools.cache_clear()
+
+
+def _thread_args(settings: Settings) -> list[str]:
+    return ["-threads", str(settings.ffmpeg_threads)] if settings.ffmpeg_threads > 0 else []
 
 
 # ------------------------------------------------------------------ ffmpeg helpers
 
-async def probe(settings: Settings, path: Path) -> Optional[dict]:
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            settings.ffprobe_path, "-v", "error", "-print_format", "json",
-            "-show_format", "-show_streams", str(path),
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), 120)
-    except (OSError, asyncio.TimeoutError):
-        return None
-    if proc.returncode != 0:
-        return None
-    try:
-        return json.loads(out)
-    except ValueError:
-        return None
+@dataclass
+class MediaInfo:
+    duration: float
+    width: int
+    height: int
+    has_audio: bool
+    fps: float
 
 
-def video_info(data: dict) -> tuple[float, int, int, bool, float]:
-    """``(duration, width, height, has_audio, fps)`` from ffprobe output."""
+def info_from_ffprobe(data: dict) -> MediaInfo:
     streams = data.get("streams") or []
     video = next((s for s in streams if s.get("codec_type") == "video"
                   and not (s.get("disposition") or {}).get("attached_pic")), {})
@@ -78,14 +106,75 @@ def video_info(data: dict) -> tuple[float, int, int, bool, float]:
     with contextlib.suppress(ValueError, ZeroDivisionError):
         num, _, den = rate.partition("/")
         fps = float(num) / float(den or 1)
-    return duration, int(video.get("width") or 0), int(video.get("height") or 0), has_audio, fps
+    return MediaInfo(duration, int(video.get("width") or 0), int(video.get("height") or 0),
+                     has_audio, fps)
+
+
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
+_STREAM_RE = re.compile(r"^\s*Stream #\d+:\d+.*?:\s*(Video|Audio):\s*(.*)$", re.MULTILINE)
+_SIZE_RE = re.compile(r"(?<!\w)(\d{2,5})x(\d{2,5})(?!\w)")
+_FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:fps|tbr)")
+
+
+def parse_ffmpeg_info(text: str) -> Optional[MediaInfo]:
+    """Read duration/size/fps/audio from ``ffmpeg -i file`` output (when there's no ffprobe)."""
+    duration = 0.0
+    match = _DURATION_RE.search(text)
+    if match:
+        hours, minutes, seconds = match.groups()
+        duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    width = height = 0
+    fps = 0.0
+    has_audio = False
+    for kind, rest in _STREAM_RE.findall(text):
+        if kind == "Audio":
+            has_audio = True
+        elif not width and "attached pic" not in rest:
+            size = _SIZE_RE.search(rest)
+            if size:
+                width, height = int(size.group(1)), int(size.group(2))
+            rate = _FPS_RE.search(rest)
+            if rate:
+                fps = float(rate.group(1))
+    if not duration and not width:
+        return None
+    return MediaInfo(duration, width, height, has_audio, fps)
+
+
+async def probe(settings: Settings, path: Path) -> Optional[MediaInfo]:
+    ffmpeg_exe, ffprobe_exe = ffmpeg_tools(settings)
+    try:
+        if ffprobe_exe:
+            proc = await asyncio.create_subprocess_exec(
+                ffprobe_exe, "-v", "error", "-print_format", "json",
+                "-show_format", "-show_streams", str(path),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await asyncio.wait_for(proc.communicate(), 120)
+            if proc.returncode != 0:
+                return None
+            return info_from_ffprobe(json.loads(out))
+        if ffmpeg_exe:
+            proc = await asyncio.create_subprocess_exec(
+                ffmpeg_exe, "-hide_banner", "-nostdin", "-i", str(path),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE)
+            _, err = await asyncio.wait_for(proc.communicate(), 120)
+            # ffmpeg complains that no output file was given; the details are still printed.
+            return parse_ffmpeg_info(err.decode("utf-8", "replace"))
+    except (OSError, asyncio.TimeoutError, ValueError):
+        return None
+    return None
 
 
 async def run_ffmpeg(job: Job, args: list[str], *, duration: float = 0.0, label: str = "",
                      timeout: Optional[float] = None) -> bool:
     """Run ffmpeg, reporting progress in the job's status. Returns success."""
     settings = job.settings
-    command = [settings.ffmpeg_path, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+    ffmpeg_exe = ffmpeg_tools(settings)[0]
+    if ffmpeg_exe is None:
+        return False
+    command = [ffmpeg_exe, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                "-progress", "pipe:1", "-nostats", *args]
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -146,10 +235,11 @@ def _short_side_target(video_kbps: float) -> int:
 async def compress_video(job: Job, src: Path, limit: int) -> Optional[Path]:
     """Two-pass H.264/AAC encode that targets ``limit`` bytes. ``None`` if not possible."""
     settings = job.settings
-    data = await probe(settings, src)
-    if not data:
+    info = await probe(settings, src)
+    if info is None:
         return None
-    duration, width, height, has_audio, fps = video_info(data)
+    duration, width, height, has_audio, fps = (
+        info.duration, info.width, info.height, info.has_audio, info.fps)
     if duration <= 0 or not width or not height:
         return None
 
@@ -182,7 +272,7 @@ async def compress_video(job: Job, src: Path, limit: int) -> Optional[Path]:
         video_args = ["-map", "0:v:0", "-c:v", "libx264", "-preset", settings.ffmpeg_preset,
                       "-b:v", f"{int(video_kbps)}k", "-maxrate", f"{int(video_kbps * 1.5)}k",
                       "-bufsize", f"{int(video_kbps * 2)}k", "-vf", ",".join(filters),
-                      "-pix_fmt", "yuv420p", "-passlogfile", log_prefix]
+                      "-pix_fmt", "yuv420p", "-passlogfile", log_prefix, *_thread_args(settings)]
         label = "🗜️ Compressing video to fit Discord…"
         ok = await run_ffmpeg(job, ["-i", str(src), *video_args, "-pass", "1", "-an",
                                     "-f", "null", os.devnull],
@@ -222,13 +312,14 @@ async def remux_to_mp4(job: Job, src: Path) -> Optional[Path]:
 
 
 async def transcode_to_mp4(job: Job, src: Path) -> Optional[Path]:
-    data = await probe(job.settings, src)
-    duration = video_info(data)[0] if data else 0.0
+    info = await probe(job.settings, src)
+    duration = info.duration if info else 0.0
     out = unique_path(src.parent, f"{src.stem}.mp4")
     ok = await run_ffmpeg(job, ["-i", str(src), "-map", "0:v:0", "-map", "0:a:0?",
                                 "-c:v", "libx264", "-preset", job.settings.ffmpeg_preset,
                                 "-crf", "23", "-pix_fmt", "yuv420p",
                                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                *_thread_args(job.settings),
                                 "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(out)],
                           duration=duration, label="🎞️ Converting to MP4…")
     if ok and out.exists() and out.stat().st_size > 0:
@@ -242,7 +333,8 @@ async def gif_to_mp4(job: Job, src: Path) -> Optional[Path]:
     job.progress.set_stage("🎞️ Converting a large GIF to MP4…")
     ok = await run_ffmpeg(job, ["-i", str(src), "-movflags", "+faststart", "-pix_fmt", "yuv420p",
                                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
-                                "-preset", job.settings.ffmpeg_preset, "-crf", "23", "-an", str(out)],
+                                "-preset", job.settings.ffmpeg_preset, "-crf", "23",
+                                *_thread_args(job.settings), "-an", str(out)],
                           timeout=900)
     if ok and out.exists() and out.stat().st_size > 0:
         return out
@@ -252,10 +344,10 @@ async def gif_to_mp4(job: Job, src: Path) -> Optional[Path]:
 
 # ------------------------------------------------------------------ image helpers
 
-def _open_image(path: Path):
+def _open_image(path: Path, max_pixels: int):
     from PIL import Image
 
-    Image.MAX_IMAGE_PIXELS = 400_000_000
+    Image.MAX_IMAGE_PIXELS = max_pixels  # bigger images raise instead of eating all the RAM
     if path.suffix.lower() in {".heic", ".heif"}:
         try:
             import pillow_heif  # optional dependency
@@ -266,12 +358,12 @@ def _open_image(path: Path):
     return Image.open(path)
 
 
-def convert_image(path: Path) -> Optional[Path]:
+def convert_image(path: Path, max_pixels: int = 400_000_000) -> Optional[Path]:
     """Convert BMP/TIFF/HEIC/JFIF into PNG/JPEG so Discord shows a preview."""
-    from PIL import ImageOps, UnidentifiedImageError
+    from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
-        image = _open_image(path)
+        image = _open_image(path, max_pixels)
         if image is None:
             return None
         with image:
@@ -285,17 +377,18 @@ def convert_image(path: Path) -> Optional[Path]:
                 out = unique_path(path.parent, f"{path.stem}.jpg")
                 image.convert("RGB").save(out, "JPEG", quality=92, optimize=True)
             return out
-    except (OSError, UnidentifiedImageError, ValueError) as exc:
+    except (OSError, UnidentifiedImageError, ValueError, MemoryError,
+            Image.DecompressionBombError) as exc:
         log.info("Could not convert %s: %s", path.name, exc)
         return None
 
 
-def shrink_image(path: Path, limit: int) -> Optional[Path]:
+def shrink_image(path: Path, limit: int, max_pixels: int = 400_000_000) -> Optional[Path]:
     """Re-encode/downscale a still image until it is under ``limit`` bytes."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     try:
-        image = _open_image(path)
+        image = _open_image(path, max_pixels)
         if image is None:
             return None
         with image:
@@ -324,7 +417,8 @@ def shrink_image(path: Path, limit: int) -> Optional[Path]:
                 scale *= 0.75
             out.unlink(missing_ok=True)
             return None
-    except (OSError, UnidentifiedImageError, ValueError, MemoryError) as exc:
+    except (OSError, UnidentifiedImageError, ValueError, MemoryError,
+            Image.DecompressionBombError) as exc:
         log.info("Could not shrink %s: %s", path.name, exc)
         return None
 
@@ -371,7 +465,7 @@ async def prepare(item: LocalFile, limit: int, job: Job) -> Union[ReadyFile, Lin
             note = "converted to MP4"
     elif kind == "image" and ext in CONVERT_IMAGE and settings.compress_images:
         job.progress.set_stage("🖼️ Converting the image so Discord can show it…")
-        path = _replace(path, await asyncio.to_thread(convert_image, path))
+        path = _replace(path, await asyncio.to_thread(convert_image, path, settings.max_image_pixels))
 
     size = path.stat().st_size
     if size <= limit:
@@ -397,7 +491,7 @@ async def prepare(item: LocalFile, limit: int, job: Job) -> Union[ReadyFile, Lin
                 as_video.unlink(missing_ok=True)
         else:
             job.progress.set_stage("🖼️ Shrinking a large image…")
-            smaller = await asyncio.to_thread(shrink_image, path, limit)
+            smaller = await asyncio.to_thread(shrink_image, path, limit, settings.max_image_pixels)
         if smaller is not None:
             path = _replace(path, smaller)
             size = path.stat().st_size

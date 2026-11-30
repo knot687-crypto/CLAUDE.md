@@ -426,7 +426,7 @@ class DownloaderCog(commands.Cog):
 
     async def _status_text(self) -> str:
         settings = self.settings
-        versions = await asyncio.to_thread(tools.versions)
+        versions = await asyncio.to_thread(tools.versions, settings)
         try:
             usage = shutil.disk_usage(settings.download_dir)
             disk = f"{human_size(usage.free)} free"

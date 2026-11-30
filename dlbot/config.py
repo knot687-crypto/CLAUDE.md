@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 MB = 1024 * 1024
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (compatible; DiscordDownloaderBot/1.0; +https://github.com/Rapptz/discord.py)"
 )
@@ -153,8 +154,11 @@ class Settings:
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
     ffmpeg_preset: str = "veryfast"
+    ffmpeg_threads: int = 0  # 0 = let ffmpeg decide
     min_video_bitrate_kbps: int = 150
     compress_timeout: int = 1800
+    auto_install_ffmpeg: bool = True
+    max_image_pixels: int = 400_000_000
 
     # Files too big for Discord
     oversize_fallback: str = "none"
@@ -162,6 +166,7 @@ class Settings:
     catbox_userhash: Optional[str] = None
 
     # Extra downloaders
+    tool_chunk_size: int = 10
     enable_gallery_dl: bool = True
     enable_ytdlp: bool = True
     auto_update_tools: bool = True
@@ -171,6 +176,7 @@ class Settings:
     ytdlp_max_height: int = 1080
 
     # Misc
+    low_resources: bool = False
     download_dir: Path = Path("downloads")
     log_level: str = "INFO"
     log_file: Optional[str] = None
@@ -184,10 +190,15 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
 
     Variables that are already set in the real environment win over the file.
     """
-    if env_file and Path(env_file).is_file():
+    if env_file:
         from dotenv import load_dotenv
 
-        load_dotenv(env_file, override=False)
+        # Look in the current folder first, then next to the bot's code (hosting panels
+        # don't always start the bot from the project folder).
+        for candidate in (Path(env_file), PROJECT_DIR / env_file):
+            if candidate.is_file():
+                load_dotenv(candidate, override=False)
+                break
 
     token = clean_token(_raw("DISCORD_TOKEN"))
     if require_token:
@@ -212,6 +223,9 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
 
     max_upload = _megabytes("MAX_UPLOAD_MB", None, minimum=1)
     guild_ids = _ids("GUILD_IDS") | _ids("GUILD_ID")
+    # Small free hosts (e.g. 512 MB RAM / 1 GB disk): gentler defaults. Values that are
+    # set explicitly still win.
+    low = _bool("LOW_RESOURCES", False)
 
     return Settings(
         token=token,
@@ -227,11 +241,11 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
         spoiler_files=_bool("SPOILER_FILES", False),
         media_only=_bool("MEDIA_ONLY", False),
         show_file_names=_bool("SHOW_FILE_NAMES", True),
-        max_concurrent_jobs=_number("MAX_CONCURRENT_JOBS", 2, minimum=1),
+        max_concurrent_jobs=_number("MAX_CONCURRENT_JOBS", 1 if low else 2, minimum=1),
         max_jobs_per_user=_number("MAX_JOBS_PER_USER", 5, minimum=1),
         max_links_per_message=_number("MAX_LINKS_PER_MESSAGE", 5, minimum=1),
         max_files_per_job=_number("MAX_FILES_PER_JOB", 300, minimum=1),
-        max_file_size=_megabytes("MAX_FILE_SIZE_MB", 4096),
+        max_file_size=_megabytes("MAX_FILE_SIZE_MB", 250 if low else 4096),
         max_job_size=_megabytes("MAX_JOB_SIZE_MB", 20480),
         max_upload_size=max_upload,
         compress_videos=_bool("COMPRESS_VIDEOS", True),
@@ -240,12 +254,16 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
         extract_archives=_bool("EXTRACT_ARCHIVES", True),
         ffmpeg_path=_str("FFMPEG_PATH", "ffmpeg") or "ffmpeg",
         ffprobe_path=_str("FFPROBE_PATH", "ffprobe") or "ffprobe",
-        ffmpeg_preset=_choice("FFMPEG_PRESET", "veryfast", FFMPEG_PRESETS),
+        ffmpeg_preset=_choice("FFMPEG_PRESET", "superfast" if low else "veryfast", FFMPEG_PRESETS),
+        ffmpeg_threads=_number("FFMPEG_THREADS", 2 if low else 0, minimum=0),
+        auto_install_ffmpeg=_bool("AUTO_INSTALL_FFMPEG", True),
+        max_image_pixels=_number("MAX_IMAGE_MEGAPIXELS", 60 if low else 400, minimum=1) * 1_000_000,
         min_video_bitrate_kbps=_number("MIN_VIDEO_BITRATE_KBPS", 150, minimum=50),
         compress_timeout=_number("COMPRESS_TIMEOUT_MINUTES", 30, minimum=1) * 60,
         oversize_fallback=_choice("OVERSIZE_FALLBACK", "none", FALLBACK_HOSTS),
         litterbox_expiry=_choice("LITTERBOX_EXPIRY", "72h", LITTERBOX_EXPIRIES),
         catbox_userhash=_raw("CATBOX_USERHASH"),
+        tool_chunk_size=_number("TOOL_CHUNK_SIZE", 2 if low else 10, minimum=1),
         enable_gallery_dl=_bool("ENABLE_GALLERY_DL", True),
         enable_ytdlp=_bool("ENABLE_YTDLP", True),
         auto_update_tools=_bool("AUTO_UPDATE_TOOLS", True),
@@ -253,6 +271,7 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
         gallery_dl_cookies=_raw("GALLERY_DL_COOKIES"),
         ytdlp_cookies=_raw("YTDLP_COOKIES"),
         ytdlp_max_height=_number("YTDLP_MAX_HEIGHT", 1080, minimum=144),
+        low_resources=low,
         download_dir=Path(_str("DOWNLOAD_DIR", "downloads") or "downloads"),
         log_level=log_level,
         log_file=_raw("LOG_FILE"),
