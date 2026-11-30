@@ -138,6 +138,7 @@ online 24/7, run it on a server: see [Running 24/7](#running-247).
 | Help and supported sites | `/help` |
 | Health check (versions, ffmpeg, disk) | `/status` |
 | Update gallery-dl/yt-dlp now (owner only) | `/update` |
+| See or change settings from Discord (owner only) | `/settings`, e.g. `/settings large_files:` *catbox* |
 
 You can also send links to the bot in a **private message**, or **@mention** it
 together with a link (this works even when auto-download is off).
@@ -175,14 +176,15 @@ and, for files that are too big:
    resolution if needed. Long videos can't be squeezed into 10 MB at watchable
    quality: below `MIN_VIDEO_BITRATE_KBPS` the bot doesn't try.
 2. **Images** are re-encoded and scaled down. Big GIFs become MP4s.
-3. Everything else is **skipped**, and the status message says so. Alternatively,
-   set `OVERSIZE_FALLBACK`:
-   - `litterbox`: uploads the file to litterbox.catbox.moe and posts the link. The
-     file is deleted after 72 h; the maximum size is 1 GB.
-   - `catbox`: uploads to catbox.moe permanently; the maximum size is 200 MB.
+3. Everything else is **skipped**, and the status message says so, unless you turn
+   on large-file links with `/settings large_files:` (or `OVERSIZE_FALLBACK` in `.env`):
+   - `catbox`: the file is uploaded to catbox.moe and **kept permanently** (up to
+     200 MB). Bigger files, or files catbox refuses, go to Litterbox instead.
+   - `litterbox`: uploaded to litterbox.catbox.moe, kept for 72 hours (up to 1 GB).
 
-   Anyone who has such a link can download the file, so only turn this on if
-   that's OK for your files.
+   The bot posts the bare link, so Discord shows a **playable video** (or the
+   picture) right in the channel, just like a normal upload. Anyone who has such a
+   link can download the file, so only turn this on if that's OK for your files.
 
 ### Logins and cookies (optional)
 

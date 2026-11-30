@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import contextlib
 import logging
 import shutil
@@ -59,7 +60,10 @@ class Access:
 
     def __init__(self, bot: DownloaderBot):
         self.bot = bot
-        self.settings = bot.settings
+
+    @property
+    def settings(self) -> Settings:
+        return self.bot.settings
 
     def channel_allowed(self, channel: Any) -> bool:
         if channel is None:
@@ -145,6 +149,12 @@ class DownloaderBot(commands.Bot):
         self.learned_limits: dict[int, int] = {}
         self.started_at = time.monotonic()
 
+    def apply_settings(self, **changes: Any) -> Settings:
+        """Change settings while running. New downloads use them right away."""
+        self.settings = dataclasses.replace(self.settings, **changes)
+        self.jobs.settings = self.settings
+        return self.settings
+
     async def setup_hook(self) -> None:
         self.session = create_session(self.settings)
         await self.add_cog(DownloaderCog(self))
@@ -189,13 +199,103 @@ class DownloaderBot(commands.Bot):
 class DownloaderCog(commands.Cog):
     def __init__(self, bot: DownloaderBot):
         self.bot = bot
-        self.settings = bot.settings
         self.context_menu = app_commands.ContextMenu(name="Download links",
                                                      callback=self.download_from_message)
         bot.tree.add_command(self.context_menu)
 
+    @property
+    def settings(self) -> Settings:
+        return self.bot.settings
+
     async def cog_unload(self) -> None:
         self.bot.tree.remove_command(self.context_menu.name, type=self.context_menu.type)
+
+    # --------------------------------------------------------------- settings
+
+    @app_commands.command(name="settings", description="(Owner) See or change how the bot works")
+    @app_commands.describe(
+        large_files="Files too big for Discord: skip them, or post them as playable links",
+        auto_download="Which pasted links are downloaded automatically",
+        media_only="Only post images and videos",
+        spoiler="Post files as spoilers",
+        output_channel="Post every download in this channel",
+        post_where_requested="Post downloads in the channel where the link was sent again",
+    )
+    @app_commands.choices(
+        large_files=[
+            app_commands.Choice(name="Post as links on catbox.moe - permanent, up to 200 MB "
+                                     "(bigger: Litterbox, 72h)", value="catbox"),
+            app_commands.Choice(name="Post as links on Litterbox - kept 72 hours, up to 1 GB",
+                                value="litterbox"),
+            app_commands.Choice(name="Skip them", value="none"),
+        ],
+        auto_download=[
+            app_commands.Choice(name="File-host links (MEGA, Dropbox, Bunkr, ...)", value="supported"),
+            app_commands.Choice(name="Every link", value="all"),
+            app_commands.Choice(name="Off - only /download", value="off"),
+        ],
+    )
+    async def settings_slash(self, interaction: discord.Interaction,
+                             large_files: Optional[app_commands.Choice[str]] = None,
+                             auto_download: Optional[app_commands.Choice[str]] = None,
+                             media_only: Optional[bool] = None,
+                             spoiler: Optional[bool] = None,
+                             output_channel: Optional[discord.TextChannel] = None,
+                             post_where_requested: Optional[bool] = None) -> None:
+        if not await self.bot.is_owner(interaction.user):
+            await interaction.response.send_message("Only the bot owner can change settings.",
+                                                    ephemeral=True)
+            return
+        changes: dict[str, Any] = {}
+        env: dict[str, str] = {}
+        if large_files is not None:
+            changes["oversize_fallback"] = env["OVERSIZE_FALLBACK"] = large_files.value
+        if auto_download is not None:
+            changes["auto_download"] = env["AUTO_DOWNLOAD"] = auto_download.value
+        if media_only is not None:
+            changes["media_only"] = media_only
+            env["MEDIA_ONLY"] = str(media_only).lower()
+        if spoiler is not None:
+            changes["spoiler_files"] = spoiler
+            env["SPOILER_FILES"] = str(spoiler).lower()
+        if output_channel is not None:
+            changes["output_channel_id"] = output_channel.id
+            env["OUTPUT_CHANNEL_ID"] = str(output_channel.id)
+        elif post_where_requested:
+            changes["output_channel_id"] = None
+            env["OUTPUT_CHANNEL_ID"] = ""
+
+        saved = ""
+        if changes:
+            self.bot.apply_settings(**changes)
+            try:
+                from .envfile import update_env
+
+                await asyncio.to_thread(update_env, env)
+                saved = "✅ Saved - this stays after restarts.\n\n"
+            except OSError as exc:
+                saved = f"⚠️ Changed for now, but couldn't save it to .env ({exc}).\n\n"
+        await interaction.response.send_message(saved + self._settings_text(), ephemeral=True)
+
+    def _settings_text(self) -> str:
+        s = self.settings
+        large = {
+            "catbox": "posted as links on catbox.moe (permanent, up to 200 MB; bigger files on "
+                      "Litterbox for 72h)",
+            "litterbox": f"posted as links on Litterbox (kept {s.litterbox_expiry}, up to 1 GB)",
+            "none": "skipped",
+        }[s.oversize_fallback]
+        auto = {"supported": "file-host links", "all": "every link", "off": "off"}[s.auto_download]
+        where = f"<#{s.output_channel_id}>" if s.output_channel_id else "where the link was sent"
+        return (
+            "**Current settings**\n"
+            f"• Files too big for Discord: {large}\n"
+            f"• Automatic downloads: {auto}\n"
+            f"• Images and videos only: {'yes' if s.media_only else 'no'}\n"
+            f"• Spoilers: {'yes' if s.spoiler_files else 'no'}\n"
+            f"• Files are posted: {where}\n"
+            f"• Low-resource mode: {'on' if s.low_resources else 'off'}"
+        )
 
     # ------------------------------------------------------------ job starting
 

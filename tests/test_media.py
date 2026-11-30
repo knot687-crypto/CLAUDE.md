@@ -119,7 +119,7 @@ async def test_prepare_skips_when_too_big_without_fallback(settings, http_sessio
     src.write_bytes(b"\0" * (2 * MB))
     job = make_job(settings, http_session, workdir=tmp_path / "w")
     assert await media.prepare(LocalFile(src, src.name), 1 * MB, job) is None
-    assert job.progress.skipped == 1 and "OVERSIZE_FALLBACK" in job.progress.notes[0]
+    assert job.progress.skipped == 1 and "/settings large_files" in job.progress.notes[0]
     assert not src.exists()
 
 
@@ -129,12 +129,13 @@ async def test_prepare_uses_fallback_host(settings, http_session, tmp_path, monk
 
     async def fake_upload(job, path):
         assert path.exists()
-        return "https://litter.catbox.moe/abc123.bin"
+        return media.hosts.Uploaded("https://litter.catbox.moe/abc123.bin", "Litterbox", "72h")
 
     monkeypatch.setattr(media.hosts, "upload", fake_upload)
     job = make_job(replace(settings, oversize_fallback="litterbox"), http_session, workdir=tmp_path / "w")
     result = await media.prepare(LocalFile(src, src.name), 1 * MB, job)
     assert isinstance(result, LinkItem) and result.url.endswith("abc123.bin")
+    assert (result.host, result.expires) == ("Litterbox", "72h")
     assert not src.exists()
 
 

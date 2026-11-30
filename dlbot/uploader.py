@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Optional, Union
 
 import discord
 
-from . import hosts, media
+from . import media
 from .config import MB
 from .errors import FatalSourceError
 from .models import LinkItem, LocalFile, ReadyFile
@@ -209,24 +209,26 @@ class Uploader:
         elif isinstance(result, LinkItem):
             await self.flush_links([result])
 
+    def link_message(self, link: LinkItem) -> str:
+        """One message per link, with the bare URL so Discord shows the video player
+        or image preview (a URL in <angle brackets> would hide it)."""
+        lasts = "permanent link" if link.expires is None else f"link expires in {link.expires}"
+        caption = (f"📎 `{code_safe(link.name)}` · {human_size(link.size)} · too big for Discord, "
+                   f"hosted on {link.host} ({lasts})")
+        if link.folder:
+            caption = f"📁 {discord.utils.escape_markdown(link.folder)}\n{caption}"
+        url = f"||{link.url}||" if self.job.options.spoiler else link.url
+        return truncate(caption, 2000 - len(url) - 1) + "\n" + url
+
     async def flush_links(self, links: list[LinkItem]) -> None:
-        if not links:
-            return
-        header = f"📎 Too big for Discord, uploaded to {hosts.label(self.settings)}"
-        if self.settings.oversize_fallback == "litterbox":
-            header += f" (link expires after {self.settings.litterbox_expiry})"
-        lines = [header + ":"]
         for link in links:
-            prefix = f"{link.folder}/" if link.folder else ""
-            lines.append(f"• `{code_safe(prefix + link.name)}` ({human_size(link.size)}): <{link.url}>")
-        try:
-            await self.target.send(truncate("\n".join(lines), 2000),
-                                   allowed_mentions=discord.AllowedMentions.none())
-        except discord.Forbidden as exc:
-            raise FatalSourceError("I'm not allowed to post messages in that channel") from exc
-        except discord.HTTPException as exc:
-            for link in links:
+            try:
+                await self.target.send(self.link_message(link),
+                                       allowed_mentions=discord.AllowedMentions.none())
+            except discord.Forbidden as exc:
+                raise FatalSourceError("I'm not allowed to post messages in that channel") from exc
+            except discord.HTTPException as exc:
                 self.job.fail(link.name, f"could not post its link ({exc.text or exc})")
-            return
-        self.job.progress.links += len(links)
-        self.job.progress.dirty = True
+                continue
+            self.job.progress.links += 1
+            self.job.progress.dirty = True

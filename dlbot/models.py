@@ -88,3 +88,5 @@ class LinkItem:
     url: str
     size: int
     folder: str = ""
+    host: str = "a file host"
+    expires: Optional[str] = None  # e.g. "72h"; None = permanent

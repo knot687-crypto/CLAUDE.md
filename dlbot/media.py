@@ -498,19 +498,19 @@ async def prepare(item: LocalFile, limit: int, job: Job) -> Union[ReadyFile, Lin
             return ReadyFile(path=path, name=path.name, size=size, folder=item.folder,
                              note=f"shrunk from {human_size(original_size)}")
 
-    # 3. Still too big: upload it somewhere else, or skip it
+    # 3. Still too big: upload it to a file host and post the link, or skip it
     if settings.oversize_fallback != "none":
-        job.progress.set_stage(f"☁️ Uploading a large file to {hosts.label(settings)}…")
         job.progress.start_file(path.name, size)
         try:
-            url = await hosts.upload(job, path)
+            uploaded = await hosts.upload(job, path)
         except SourceError as exc:
             job.fail(path.name, f"too big for Discord, and the upload to "
                                 f"{hosts.label(settings)} failed ({exc})")
             return None
         finally:
             path.unlink(missing_ok=True)
-        return LinkItem(name=path.name, url=url, size=size, folder=item.folder)
+        return LinkItem(name=path.name, url=uploaded.url, size=size, folder=item.folder,
+                        host=uploaded.host, expires=uploaded.expires)
 
     hint = ""
     if kind == "video" and not ffmpeg:
@@ -518,7 +518,7 @@ async def prepare(item: LocalFile, limit: int, job: Job) -> Union[ReadyFile, Lin
     elif kind == "video" and settings.compress_videos:
         hint = " - it's too long to compress to that size"
     job.skip(path.name, f"too big for Discord ({human_size(size)}, the limit here is "
-                        f"{human_size(limit)}){hint}. Set OVERSIZE_FALLBACK=litterbox to get a "
-                        f"download link instead")
+                        f"{human_size(limit)}){hint}. The owner can use /settings large_files "
+                        f"to post big files as playable links instead")
     path.unlink(missing_ok=True)
     return None

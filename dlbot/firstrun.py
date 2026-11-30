@@ -7,7 +7,6 @@ box is sent to the bot, so you never have to create the ``.env`` file yourself.
 from __future__ import annotations
 
 import getpass
-import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -32,18 +31,9 @@ def _read_line(prompt: str) -> Optional[str]:
 
 
 def save_token(env_path: Path, token: str) -> None:
-    from .setup_wizard import TEMPLATE, render_env
+    from .envfile import update_env
 
-    if env_path.exists():
-        template = env_path.read_text("utf-8")
-    else:
-        template = TEMPLATE.read_text("utf-8") if TEMPLATE.exists() else None
-    env_path.write_text(render_env({"DISCORD_TOKEN": token}, template), "utf-8")
-    try:
-        env_path.chmod(0o600)  # the token is a password
-    except OSError:
-        pass
-    os.environ["DISCORD_TOKEN"] = token
+    update_env({"DISCORD_TOKEN": token}, env_path)
 
 
 def ask_for_token(env_path: Optional[Path] = None) -> Optional[str]:

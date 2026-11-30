@@ -21,7 +21,7 @@ async def test_commands_are_registered(settings):
     bot = DownloaderBot(settings)
     await bot.add_cog(DownloaderCog(bot))
     slash = {command.name for command in bot.tree.get_commands(type=discord.AppCommandType.chat_input)}
-    assert slash == {"download", "cancel", "queue", "help", "status", "update"}
+    assert slash == {"download", "cancel", "queue", "help", "status", "update", "settings"}
     menus = {command.name for command in bot.tree.get_commands(type=discord.AppCommandType.message)}
     assert menus == {"Download links"}
     prefix = {command.name for command in bot.commands}
