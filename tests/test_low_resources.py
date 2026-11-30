@@ -89,6 +89,7 @@ def test_low_resource_defaults(monkeypatch):
 def test_normal_defaults_unchanged(monkeypatch):
     monkeypatch.setenv("DISCORD_TOKEN", ".".join(["fake" + "0" * 20, "abcDEF", "x" * 38]))
     monkeypatch.delenv("LOW_RESOURCES", raising=False)
+    monkeypatch.setattr(config, "detect_low_resources", lambda: False)
     settings = load_settings(env_file=None)
     assert (settings.max_concurrent_jobs, settings.tool_chunk_size, settings.ffmpeg_threads) == (2, 10, 0)
 
@@ -110,3 +111,30 @@ def test_env_file_found_next_to_the_code(monkeypatch, tmp_path):
     finally:
         os.environ.pop("DISCORD_TOKEN", None)
         os.environ.pop("LOW_RESOURCES", None)
+
+
+def test_low_resources_detected_on_small_panels(monkeypatch):
+    monkeypatch.setenv("SERVER_MEMORY", "512")  # what Pterodactyl/WispByte set
+    assert config.detect_low_resources()
+    monkeypatch.setenv("SERVER_MEMORY", "8192")
+    assert not config.detect_low_resources()
+
+
+def test_token_is_asked_in_the_console_and_saved(monkeypatch, tmp_path):
+    import io
+
+    from dlbot import firstrun
+
+    token = ".".join(["fake" + "0" * 20, "abcDEF", "x" * 38])
+    env_path = tmp_path / ".env"
+    env_path.write_text("# my settings\nDISCORD_TOKEN=\nLOW_RESOURCES=true\n")
+    monkeypatch.setattr("sys.stdin", io.StringIO("not a token\n  Bot " + token + "  \n"))
+    monkeypatch.delenv("DISCORD_TOKEN", raising=False)
+    try:
+        assert firstrun.ask_for_token(env_path) == token
+        assert env_path.read_text() == f"# my settings\nDISCORD_TOKEN={token}\nLOW_RESOURCES=true\n"
+        assert oct(env_path.stat().st_mode & 0o777) == "0o600"
+    finally:
+        os.environ.pop("DISCORD_TOKEN", None)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))  # nobody can type (e.g. a service)
+    assert firstrun.ask_for_token(tmp_path / "other.env") is None

@@ -42,10 +42,17 @@ def clean_old_downloads(directory: Path) -> None:
 
 
 def run_bot() -> int:
-    from .config import ConfigError, load_settings
+    from .config import ConfigError, MissingTokenError, load_settings
 
     try:
-        settings = load_settings()
+        try:
+            settings = load_settings()
+        except MissingTokenError as exc:
+            from .firstrun import ask_for_token
+
+            if ask_for_token() is None:
+                raise exc
+            settings = load_settings()
     except ConfigError as exc:
         print(f"Configuration problem: {exc}", file=sys.stderr)
         return 1

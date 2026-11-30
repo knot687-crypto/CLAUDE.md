@@ -29,6 +29,41 @@ class ConfigError(Exception):
     """The configuration is missing or invalid."""
 
 
+class MissingTokenError(ConfigError):
+    """No (valid-looking) bot token is configured."""
+
+
+def env_file_path(env_file: str = ".env") -> Path:
+    """The ``.env`` file in use: the current folder's, else the one next to the code."""
+    for candidate in (Path(env_file), PROJECT_DIR / env_file):
+        if candidate.is_file():
+            return candidate
+    return PROJECT_DIR / env_file
+
+
+def detect_low_resources() -> bool:
+    """True on small machines/containers (2 GB of RAM or less), e.g. free hosting panels."""
+    limit_mb = None
+    server_memory = os.environ.get("SERVER_MEMORY", "")  # set by Pterodactyl-based panels
+    if server_memory.isdigit() and int(server_memory) > 0:
+        limit_mb = int(server_memory)
+    else:
+        for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+            try:
+                value = Path(path).read_text().strip()
+            except OSError:
+                continue
+            if value.isdigit() and int(value) < (1 << 50):  # "max" or a huge number = no limit
+                limit_mb = int(value) // MB
+                break
+    if limit_mb is None:
+        try:
+            limit_mb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // MB
+        except (AttributeError, ValueError, OSError):
+            return False
+    return 0 < limit_mb <= 2048
+
+
 def _raw(name: str) -> Optional[str]:
     value = os.environ.get(name)
     if value is None:
@@ -195,20 +230,19 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
 
         # Look in the current folder first, then next to the bot's code (hosting panels
         # don't always start the bot from the project folder).
-        for candidate in (Path(env_file), PROJECT_DIR / env_file):
-            if candidate.is_file():
-                load_dotenv(candidate, override=False)
-                break
+        path = env_file_path(env_file)
+        if path.is_file():
+            load_dotenv(path, override=False)
 
     token = clean_token(_raw("DISCORD_TOKEN"))
     if require_token:
         if not token:
-            raise ConfigError(
+            raise MissingTokenError(
                 "DISCORD_TOKEN is not set. Run `python -m dlbot setup` (or copy .env.example "
                 "to .env) and paste your bot token from the Discord Developer Portal."
             )
         if not token_looks_valid(token):
-            raise ConfigError(
+            raise MissingTokenError(
                 "DISCORD_TOKEN does not look like a bot token. Copy it again from the Discord "
                 "Developer Portal -> your application -> Bot -> Reset Token."
             )
@@ -223,9 +257,9 @@ def load_settings(env_file: Optional[str] = ".env", *, require_token: bool = Tru
 
     max_upload = _megabytes("MAX_UPLOAD_MB", None, minimum=1)
     guild_ids = _ids("GUILD_IDS") | _ids("GUILD_ID")
-    # Small free hosts (e.g. 512 MB RAM / 1 GB disk): gentler defaults. Values that are
-    # set explicitly still win.
-    low = _bool("LOW_RESOURCES", False)
+    # Small free hosts (e.g. 512 MB RAM / 1 GB disk): gentler defaults. Detected
+    # automatically unless LOW_RESOURCES is set; values set explicitly still win.
+    low = _bool("LOW_RESOURCES", detect_low_resources())
 
     return Settings(
         token=token,
