@@ -1,0 +1,11 @@
+services:
+  dlbot:
+    build: .
+    container_name: discord-downloader-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - downloads:/app/downloads
+
+volumes:
+  downloads:

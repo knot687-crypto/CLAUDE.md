@@ -1,0 +1,10 @@
+discord.py>=2.4,<3
+aiohttp>=3.9
+pycryptodome>=3.19
+python-dotenv>=1.0
+Pillow>=10.0
+# Extra downloaders. They're updated automatically when the bot starts (AUTO_UPDATE_TOOLS).
+gallery-dl>=1.28
+yt-dlp>=2025.1.1
+# Optional: lets the bot convert iPhone HEIC photos so Discord can show them.
+# pillow-heif>=0.16

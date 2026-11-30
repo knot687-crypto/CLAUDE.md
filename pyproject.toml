@@ -1,0 +1,11 @@
+[project]
+name = "discord-downloader-bot"
+version = "1.0.0"
+description = "Discord bot that downloads files from MEGA, Dropbox, cloud.mail.ru, Bunkr, Google Drive and more, and posts them in a channel"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["live: talks to real file hosts (run with DLBOT_LIVE=1)"]
