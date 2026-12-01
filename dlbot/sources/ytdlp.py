@@ -16,7 +16,7 @@ from ..media import ffmpeg_tools
 from ..models import LocalFile
 from ..utils import ensure_extension
 from .base import Source
-from .external import ToolOutput, clean_line, stop_process, tool_env
+from .external import ToolOutput, clean_line, friendly_error, stop_process, tool_env
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -85,7 +85,7 @@ class YtDlpSource(Source):
             "--merge-output-format", "mp4",
             "--playlist-items", f"{start}:{end}",
             "--max-filesize", str(settings.max_file_size),
-            "--retries", "5", "--fragment-retries", "10",
+            "--retries", "10", "--fragment-retries", "20",
             "--socket-timeout", str(settings.http_timeout),
             "--concurrent-fragments", "4",
             "--no-mtime", "--windows-filenames", "--no-overwrites",
@@ -116,7 +116,8 @@ class YtDlpSource(Source):
                 message = output.error_message()
                 if message and "unsupported url" in message.lower():
                     raise NotHandled(message)
-                raise SourceError(message or "yt-dlp couldn't find anything to download")
+                raise SourceError(friendly_error(message) if message
+                                  else "yt-dlp couldn't find anything to download")
             entries = state["entries"]
             if not entries or end >= entries:
                 return

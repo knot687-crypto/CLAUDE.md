@@ -18,7 +18,14 @@ from ..errors import NotHandled, SourceError
 from ..models import LocalFile
 from ..utils import ensure_extension
 from .base import Source
-from .external import ToolOutput, clean_line, stop_process, tool_env, watch_partial_files
+from .external import (
+    ToolOutput,
+    clean_line,
+    friendly_error,
+    stop_process,
+    tool_env,
+    watch_partial_files,
+)
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -72,8 +79,13 @@ class GalleryDLSource(Source):
             "--directory", str(out_dir),
             "--range", f"{start}-{end}",
             "--filesize-max", f"{max(1, settings.max_file_size // MB)}M",
-            "--retries", "4",
+            # Flaky file servers (Bunkr!) often drop the connection mid-file. Each retry
+            # resumes where the last one stopped, so many cheap retries finish the file.
+            "--retries", "10",
+            "--sleep-retries", "linear=1",
             "--http-timeout", str(settings.http_timeout),
+            # Remembers finished files, so re-running a range never posts them twice.
+            "--download-archive", str(job.subdir("state") / "gallery-dl-archive.sqlite3"),
             "--no-mtime",
         ]
         if settings.gallery_dl_config:
@@ -87,10 +99,13 @@ class GalleryDLSource(Source):
         start = 1
         yielded = 0
         empty_runs = 0
+        message: Optional[str] = None
+        retry_ranges: list[tuple[int, int]] = []
+        failures: list[tuple[str, str]] = []
         while True:
             remaining = job.settings.max_files_per_job - job.files_seen
             if remaining <= 0:
-                return
+                break
             end = start + min(job.settings.tool_chunk_size, remaining) - 1
             job.progress.set_stage(
                 "⬇️ Downloading…" if start == 1 else f"⬇️ Downloading items {start}–{end}…")
@@ -98,25 +113,48 @@ class GalleryDLSource(Source):
             async for path in self._run(job, url, out_dir, start, end, output):
                 yielded += 1
                 yield LocalFile(path=path, name=path.name)
+            if yielded == 0 and any("no suitable extractor" in line.lower() for line in output.tail):
+                raise NotHandled("")
+            message = output.error_message() or message
+            had_errors = bool(output.failed_files or output.errors)
+            if had_errors:
+                retry_ranges.append((start, end))
+                failures.extend(output.failed_files)
 
             if output.files == 0:
-                if any("no suitable extractor" in line.lower() for line in output.tail):
-                    raise NotHandled("")
-                if yielded == 0:
-                    raise SourceError(output.error_message()
-                                      or "gallery-dl found nothing to download at this link")
                 if output.items_reported == 0 and not output.errors and not output.warnings:
-                    return  # past the end of the album
+                    break  # past the end of the album
                 empty_runs += 1
-                if output.errors:
-                    job.progress.note(f"gallery-dl: {output.error_message()}")
-                if empty_runs >= 2:
-                    return
+                # Nothing works at all (site down?) or several bad groups in a row: stop.
+                if had_errors and (yielded == 0 or empty_runs >= 2):
+                    if yielded:
+                        job.progress.note("Stopped early: the site kept failing for several "
+                                          "files in a row.")
+                    break
             else:
                 empty_runs = 0
             if output.items_reported + len(output.errors) + output.warnings < end - start + 1:
-                return  # the last chunk wasn't full, so the album is complete
+                break  # the last group wasn't full, so the album is complete
             start = end + 1
+
+        # Second chance for the files that failed, if the site works at all. The download
+        # archive makes gallery-dl skip everything that already worked (no duplicates).
+        if retry_ranges and yielded and job.files_seen < job.settings.max_files_per_job:
+            job.progress.set_stage("🔁 Retrying the files that failed…")
+            failures = []
+            for first, last in retry_ranges:
+                output = ToolOutput()
+                async for path in self._run(job, url, out_dir, first, last, output):
+                    yielded += 1
+                    yield LocalFile(path=path, name=path.name)
+                failures.extend(output.failed_files)
+                message = output.error_message() or message
+
+        for name, reason in failures:
+            job.fail(name, friendly_error(reason))
+        if yielded == 0:
+            raise SourceError(friendly_error(message) if message
+                              else "gallery-dl found nothing to download at this link")
 
     async def _run(self, job: Job, url: str, out_dir: Path, start: int, end: int,
                    output: ToolOutput) -> AsyncIterator[Path]:

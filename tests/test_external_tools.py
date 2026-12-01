@@ -32,7 +32,23 @@ async def test_gallery_dl_reports_errors(settings, http_session, tmp_path, file_
     job = make_job(settings, http_session, workdir=tmp_path / "w")
     with pytest.raises(SourceError) as error:
         await collect(GalleryDLSource().fetch(file_server.url("/img/missing.jpg"), job))
-    assert "404" in str(error.value)
+    assert "wasn't found" in str(error.value)
+
+
+async def test_gallery_dl_resumes_after_dropped_connection(settings, http_session, tmp_path, file_server):
+    """Like Bunkr: the server cuts the connection mid-file. The retry must resume and
+    the finished file must be complete and correct."""
+    import os
+
+    data = os.urandom(3 * 1024 * 1024)
+    file_server.add("/media/video.mp4", data, "video/mp4")
+    file_server.drop_once["/media/video.mp4"] = 1024 * 1024 + 123
+    job = make_job(settings, http_session, workdir=tmp_path / "w")
+    files = await collect(GalleryDLSource().fetch(file_server.url("/media/video.mp4"), job))
+    assert len(files) == 1 and files[0].path.read_bytes() == data
+    ranges = [r for path, r in file_server.requests if path == "/media/video.mp4"]
+    assert ranges[0] is None and ranges[-1] and ranges[-1].startswith("bytes=")  # resumed
+    assert job.progress.failed == 0
 
 
 @pytest.mark.skipif(not ffmpeg_available("ffmpeg", "ffprobe"), reason="ffmpeg not installed")
