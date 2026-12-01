@@ -143,11 +143,12 @@ Before you start, create the bot in the Discord Developer Portal:
         print()
         fallback = _ask_choice(
             "Files too big for Discord (even after compressing) can be uploaded to a public file "
-            "host,\nand the bot posts the link instead. Anyone with the link can download the file.",
+            "host.\nThe bot posts the link and Discord plays the video / shows the picture in the "
+            "channel.\nAnyone with the link can download the file. (Change it later with /settings.)",
             {
                 "none": "don't upload anywhere, just report that the file was too big",
-                "litterbox": "litterbox.catbox.moe - deleted automatically after 72 hours (max 1 GB)",
-                "catbox": "catbox.moe - permanent (max 200 MB)",
+                "catbox": "catbox.moe - permanent, up to 200 MB (bigger files: Litterbox, 72h)",
+                "litterbox": "litterbox.catbox.moe - deleted after 72 hours, up to 1 GB",
             }, current.get("OVERSIZE_FALLBACK") or "none")
 
         print("\nOptional: the ID of your server, so slash commands appear instantly instead of")

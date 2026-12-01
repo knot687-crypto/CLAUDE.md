@@ -28,9 +28,8 @@ if errorlevel 1 goto fail
 where ffmpeg >nul 2>nul
 if errorlevel 1 (
   echo.
-  echo NOTE: ffmpeg was not found. Install it so the bot can shrink videos that are
-  echo too big for Discord:   winget install --id Gyan.FFmpeg -e
-  echo Then close this window and open a new one.
+  echo Note: ffmpeg is not installed. That's fine - the bot downloads its own copy
+  echo the first time it starts ^(about 165 MB^), so it can shrink big videos.
   echo.
 )
 

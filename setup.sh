@@ -23,8 +23,8 @@ fi
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
   echo
-  echo "NOTE: ffmpeg is not installed. Install it so the bot can shrink videos that are too big for Discord:"
-  echo "  Debian/Ubuntu: sudo apt install ffmpeg    Fedora: sudo dnf install ffmpeg    macOS: brew install ffmpeg"
+  echo "Note: ffmpeg is not installed. That's fine - the bot downloads its own copy the first time"
+  echo "it starts (about 165 MB). Or install it yourself: sudo apt install ffmpeg / brew install ffmpeg"
   echo
 fi
 
