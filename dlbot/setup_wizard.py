@@ -6,7 +6,6 @@ writes ``.env`` and prints the link to invite the bot to a server.
 
 from __future__ import annotations
 
-import getpass
 import re
 import sys
 from pathlib import Path
@@ -14,8 +13,9 @@ from typing import Optional
 
 from dotenv import dotenv_values
 
-from .config import clean_token, token_looks_valid
+from .config import clean_token
 from .discord_api import DiscordAPIError, bot_info
+from .firstrun import read_token_interactive
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / ".env.example"
@@ -101,23 +101,18 @@ Before you start, create the bot in the Discord Developer Portal:
     try:
         token = None
         info = None
+        existing = clean_token(current.get("DISCORD_TOKEN"))
         while True:
-            existing = clean_token(current.get("DISCORD_TOKEN"))
-            hint = " (press Enter to keep the saved one)" if existing else ""
-            entered = clean_token(getpass.getpass(f"Paste your bot token{hint} (input is hidden): "))
-            token = entered or existing
-            if not token:
-                print("  A token is required.")
-                continue
-            if not token_looks_valid(token):
-                print("  That doesn't look like a bot token (it should have two dots). Try again.")
-                continue
+            token = read_token_interactive(existing)
+            if token is None:
+                raise KeyboardInterrupt
             print("  Checking the token with Discord…")
             try:
                 info = bot_info(token)
             except DiscordAPIError as exc:
                 print(f"  {exc}")
                 if input("  Use this token anyway? [y/N]: ").strip().lower() != "y":
+                    existing = None  # ask for a different one
                     continue
             break
 

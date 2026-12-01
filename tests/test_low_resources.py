@@ -138,3 +138,24 @@ def test_token_is_asked_in_the_console_and_saved(monkeypatch, tmp_path):
         os.environ.pop("DISCORD_TOKEN", None)
     monkeypatch.setattr("sys.stdin", io.StringIO(""))  # nobody can type (e.g. a service)
     assert firstrun.ask_for_token(tmp_path / "other.env") is None
+
+
+def test_pasted_tokens_are_cleaned():
+    from dlbot.config import clean_token
+
+    token = ".".join(["fake" + "0" * 20, "abcDEF", "x" * 38])
+    assert clean_token("\x16" + token + "\r\n") == token             # Ctrl+V arriving as ^V
+    assert clean_token("\x1b[200~" + token + "\x1b[201~") == token   # bracketed paste
+    assert clean_token(f'DISCORD_TOKEN="{token}"') == token          # whole .env line pasted
+    assert clean_token(f"  Bot {token}​ ") == token              # prefix + zero-width space
+
+
+def test_visible_token_prompt(monkeypatch):
+    from dlbot import firstrun
+
+    token = ".".join(["fake" + "0" * 20, "abcDEF", "x" * 38])
+    answers = iter(["oops", "  " + token + "  "])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert firstrun.read_token_interactive() == token
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    assert firstrun.read_token_interactive(existing="kept") == "kept"  # Enter keeps the saved one

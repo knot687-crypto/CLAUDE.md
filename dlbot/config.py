@@ -137,12 +137,17 @@ def _choice(name: str, default: str, choices: tuple[str, ...]) -> str:
 
 
 def clean_token(token: Optional[str]) -> Optional[str]:
-    """Strip whitespace, quotes and an accidental ``Bot `` prefix."""
+    """Tidy up a pasted token: whitespace, quotes, a ``Bot `` or ``DISCORD_TOKEN=`` prefix,
+    and stray characters some consoles add when pasting (e.g. Ctrl+V as ``^V``)."""
     if not token:
         return None
+    token = re.sub(r"\x1b\[20[01]~", "", token)  # "bracketed paste" markers
     token = token.strip().strip("\"'").strip()
+    if token.upper().startswith("DISCORD_TOKEN="):
+        token = token.split("=", 1)[1].strip().strip("\"'")
     if token.lower().startswith("bot "):
         token = token[4:].strip()
+    token = re.sub(r"[^A-Za-z0-9._-]", "", token)  # a bot token only contains these
     return token or None
 
 
