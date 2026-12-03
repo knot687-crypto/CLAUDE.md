@@ -42,6 +42,9 @@ class Runner:
         self.scene = registry.load_class(self.name)(seed=args.seed)
         self.r = Renderer(seed=args.seed, wear=args.wear, cell_aspect=args.cell_aspect, glyph_override=args.glyphs)
         self.r.activate(self.scene)
+        # first natural scan pass at scene t=6 s, then every ~13 s (seeded);
+        # use --scan X to pin the bar or --no-scan to suppress it
+        self.r.copier._next_scan = 100.0 + 6.0
         self.scene.reset()
         self.t = 0.0
         self.cols, self.rows = args.size

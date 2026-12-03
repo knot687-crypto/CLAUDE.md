@@ -51,14 +51,15 @@ class Show:
             self.instances[name] = sc
         return sc
 
-    def start(self, i, transition=True):
+    def start(self, i, transition=True, manual=False):
         old = self.last
         self.idx = i % len(self.names)
         self.scene = self.get(self.idx)
         self.scene.reset()
         self.renderer.activate(self.scene)
         self.t = 0.0
-        self.help_until = max(self.help_until, self.global_t + 4.0)
+        if manual:
+            self.help_until = max(self.help_until, self.global_t + 3.0)
         if transition and old[0] is not None:
             self.transition = dict(chars=old[0].copy(), ink=old[1].copy(), t0=self.global_t, dur=1.4)
         else:
@@ -70,17 +71,19 @@ class Show:
         if key in ("q", "esc", "ctrl-c", "Q"):
             return False
         if key in ("right", "n", "l", "enter"):
-            self.start(self.idx + 1)
-        elif key in ("left", "b", "h_prev"):
-            self.start(self.idx - 1)
+            self.start(self.idx + 1, manual=True)
+        elif key in ("left", "b"):
+            self.start(self.idx - 1, manual=True)
         elif key == "space":
             self.paused = not self.paused
         elif key == "r":
-            self.start(self.idx, transition=False)
+            self.start(self.idx, transition=False, manual=True)
         elif key.isdigit():
-            k = int(key) - 1 if key != "0" else 9
+            k = int(key)  # 0 = title card, 1..9 = plates I..IX (when the title card is present)
+            if self.names and self.names[0] != "titulus":
+                k -= 1
             if 0 <= k < len(self.names):
-                self.start(k)
+                self.start(k, manual=True)
         elif key == "i":
             self.presenter.set(paper=not self.presenter.paper)
         elif key == "g":
