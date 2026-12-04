@@ -1,6 +1,44 @@
-"""PLATE V -- NECROPOLIS: a gothic city surveyed as a LiDAR point cloud.
+r"""PLATE V -- NECROPOLIS: a gothic city surveyed as a LiDAR point cloud.
 
-(storyboard: see bottom of development)
+Storyboard (45 s seamless loop: one orbit, two swoops; t keeps running after)
+    0 - 5 s   the survey begins: a ring of light expands from the cathedral
+              and the city condenses out of the dark behind its front.
+    5 - 9 s   high aerial oblique (35 deg): a ring of gothic towers and slabs
+              round the cathedral plaza, a stippled town of perimeter blocks
+              and dark street gaps to the frame edges, black sky.
+    9 - 21 s  the camera swoops in (to 24 deg, 2/3 of the distance) and arrives
+              at t = 15 looking down the boulevard at the twin-spired west
+              front, towers rising out of frame on both sides; then pulls out.
+    21- 45 s  the orbit continues round the apse; second swoop at t = 37.5 from
+              the east; back to the opening view at t = 45.
+    always    light in motion: head/tail-light streams in both directions on
+              every street (long-exposure streaks; a four-lane boulevard),
+              packets of light climbing the corners and spire ribs of the tall
+              gothic towers, aviation beacons flashing on spires and masts,
+              windows switching on and off, two searchlights raking the sky
+              from the west towers, an aircraft crossing once per loop, and a
+              survey ring pinging out from the cathedral every 15 s.
+    scan bar  the copier's lamp is the LiDAR sheet: ahead of it the city dims
+              (unsurveyed), under it the surfaces flare into the hatch ramp,
+              behind it a glowing wake fades back.
+
+Technique
+    ``_necropolis_city`` builds the city once per seed (~0.1 s, cached): ~9k
+    structural segments, ~23k facade/roof returns, ~500 lit windows, plus
+    beacons, searchlights, tower pulses and traffic lanes.  Per frame:
+    * returns are projected and splatted into a per-cell depth buffer
+      (np.minimum.at, 3x3 hole fill): hidden lines keep 10 %, hidden returns
+      15 % -- translucent like LiDAR but the massing stays legible;
+    * returns -> per-cell stipple (bilinear at cell resolution, weights ~1/z^2
+      so the density is range-independent, capped so flat cells only use
+      ' . , : ;'), suppressed in cells a line owns;
+    * segments -> Wu-style lines (one sample per pixel along the major axis,
+      minor axis snapped to a sub-pixel): every edge owns one sub-column/row,
+      so the shape mapper draws | _ - ' / \ and never a grey (hatched) cell;
+      short details fade with projected size (LOD);
+    * height gain (towers luminous, town receding), depth fog, near fade;
+    * lights are drawn on top and tested against the raw depth buffer.
+    render ~10-12 ms at 160x48 (numpy only).
 """
 from __future__ import annotations
 

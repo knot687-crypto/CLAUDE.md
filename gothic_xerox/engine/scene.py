@@ -36,6 +36,7 @@ class Scene:
     SX, SY = 2, 4            # supersampling per cell (keep SY == 2*SX for square pixels)
     GLYPHS = "shape"         # 'shape' | 'ramp' | 'braille' | 'blocks'
     GLYPH_SET = None         # optional custom glyph string for 'shape'
+    RAMP = None              # optional custom hatch ramp for flat cells (default " .,:;+=xX#%&@")
     DITHER = 0.05            # ordered dither amplitude for glyph mapping
     HYSTERESIS = 0.04        # temporal stickiness of glyph choice (reduces shimmer)
     MAP_GAMMA = 1.0          # gamma applied to ink before glyph mapping

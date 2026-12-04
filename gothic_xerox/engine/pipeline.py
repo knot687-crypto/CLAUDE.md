@@ -22,10 +22,17 @@ class Renderer:
         self.last_frame = None
 
     def mapper_for(self, scene):
-        key = scene.GLYPH_SET or ""
+        glyphs = getattr(scene, "GLYPH_SET", None) or None
+        ramp = getattr(scene, "RAMP", None) or None
+        key = (glyphs or "", ramp or "")
         m = self._mappers.get(key)
         if m is None:
-            m = AsciiMapper(scene.GLYPH_SET) if scene.GLYPH_SET else AsciiMapper()
+            kw = {}
+            if glyphs:
+                kw["glyphs"] = glyphs
+            if ramp:
+                kw["ramp"] = ramp
+            m = AsciiMapper(**kw)
             self._mappers[key] = m
         return m
 

@@ -77,6 +77,9 @@ class Plate(Scene):
     DURATION = 40.0          # autoplay seconds; must also loop forever gracefully
     SX, SY = 2, 4            # supersampling per cell (keep SY == 2*SX => square pixels)
     XEROX = {"grain": 0.04}  # copier overrides (see engine/xerox.py BASE)
+    # optional mapper tuning: GLYPHS ('shape'|'ramp'|'braille'|'blocks'), GLYPH_SET
+    # (shape glyphs), RAMP (hatch ramp for flat cells), DITHER, HYSTERESIS,
+    # MAP_GAMMA, COLOR_MOD -- see engine/scene.py for defaults
     def setup(self, f): ...  # per canvas size (precompute grids, point clouds)
     def reset(self): ...     # back to t = 0
     def update(self, t, dt): ...   # simulations only
