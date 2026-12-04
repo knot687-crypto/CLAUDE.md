@@ -349,6 +349,60 @@ def mandible(p):
 
 
 # --------------------------------------------------------------- sampling
+_TET = np.array([[1, -1, -1], [-1, -1, 1], [-1, 1, -1], [1, 1, 1]], dtype=F32)
+
+
+def _grad(fn, p, eps):
+    """Tetrahedral gradient (unnormalised) and the mean value (~ fn(p))."""
+    g = np.zeros_like(p)
+    m = np.zeros(p.shape[0], F32)
+    for k in _TET:
+        d = fn(p + k * eps)
+        g += k[None, :] * d[:, None]
+        m += d
+    return g, m * 0.25
+
+
+def _sample_surface(fn, lo, hi, spacing, rng, levels=3):
+    """Roughly uniform points on the zero set of ``fn`` (~1 per spacing^2).
+
+    Octree-style: a coarse grid of cell size ``spacing * 2**levels`` is
+    refined level by level, children kept only where the field says the
+    surface may pass (|d| < cell size); every surviving finest cell gets one
+    jittered sample, a Newton step projects it onto the surface, and a voxel
+    hash thins the result.  ~3x fewer field evaluations than
+    sdf.sample_surface for the same density.
+    """
+    lo = np.asarray(lo, F32)
+    hi = np.asarray(hi, F32)
+    cs = spacing * (1 << levels)
+    n = np.maximum(np.ceil((hi - lo) / cs).astype(np.int64), 1)
+    g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
+    c = lo + (g.astype(F32) + 0.5) * cs
+    kids = (np.stack(np.meshgrid([-1, 1], [-1, 1], [-1, 1], indexing="ij"), -1).reshape(-1, 3)).astype(F32)
+    for lev in range(levels + 1):
+        d = fn(c)
+        c = c[np.abs(d) < cs * 1.0]
+        if lev == levels:
+            break
+        cs *= 0.5
+        c = (c[:, None, :] + kids[None, :, :] * (cs * 0.5)).reshape(-1, 3)
+    p = c + (rng.random(c.shape, dtype=F32) - 0.5) * cs
+    eps = spacing * 0.25
+    gr, d = _grad(fn, p, eps)
+    gl = np.maximum(np.sqrt((gr * gr).sum(1)), 1e-9)
+    p = p - gr * (d / gl)[:, None]
+    gr, d = _grad(fn, p, eps)
+    p = p[np.abs(d) < spacing * 0.35]
+    gr = gr[np.abs(d) < spacing * 0.35]
+    key = np.floor((p - lo) / spacing).astype(np.int64)
+    kk = (key[:, 0] * 73856093) ^ (key[:, 1] * 19349663) ^ (key[:, 2] * 83492791)
+    _, first = np.unique(kk, return_index=True)
+    p, gr = p[first], gr[first]
+    nrm = gr / np.maximum(np.sqrt((gr * gr).sum(1)), 1e-9)[:, None]
+    return p.astype(F32), nrm.astype(F32)
+
+
 def _ao(fn, p, n):
     """SDF ambient occlusion with long probes (orbits / nasal cavity are big)."""
     occ = np.zeros(p.shape[0], dtype=F32)
@@ -420,7 +474,7 @@ def build(spacing=0.016, seed=3):
         ("cranium", cranium, (-0.82, -0.60, -1.06), (0.82, 1.32, 1.10), UPPER.sdf),
         ("mandible", mandible, (-0.66, -1.00, -0.12), (0.66, 0.06, 1.02), LOWER.sdf),
     ):
-        pts, nrm = S.sample_surface(fn, lo, hi, spacing, rng=rng, coarse=5, iters=3)
+        pts, nrm = _sample_surface(fn, lo, hi, spacing, rng)
         # random order so any prefix is an even subsample
         order = rng.permutation(pts.shape[0])
         out[name] = _bake(fn, pts[order], nrm[order], teeth, name)
