@@ -107,6 +107,7 @@ class Copier:
         self._scan_dur = BASE["scan_dur"]
         self._next_scan = 4.0
         self._jitter_until = -1.0
+        self._cells_t = 0.0
         self._jitter_bands = []
         self._page_key = None
         self._dust = None
@@ -346,7 +347,14 @@ class Copier:
                 glyphs = np.array(list(".,'`.:.."), dtype="<U1")
                 chars[rr, cc] = glyphs[rng.integers(0, len(glyphs), rr.size)]
                 ink[rr, cc] = 0.25 + rng.random(rr.size).astype(F32) * 0.5
-        # misregistration
+        # misregistration (a scene may raise the rate per frame via f.fx["jitter"])
+        fxj = frame.fx.get("jitter")
+        if fxj is not None:
+            extra = float(fxj) - float(self.p["jitter"])
+            dtc = min(0.1, max(0.0, self.t - self._cells_t))
+            if extra > 0 and self.t > self._jitter_until and rng.random() < 0.11 * extra * dtc:
+                self._start_jitter()
+        self._cells_t = self.t
         if self.t <= self._jitter_until and self._jitter_bands:
             for (y0, hgt, shift) in self._jitter_bands:
                 r0 = int(y0 * rows)

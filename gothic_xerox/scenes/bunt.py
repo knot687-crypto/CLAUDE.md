@@ -265,8 +265,6 @@ class Plate(Scene):
         Y = gy + 0.5
 
         # ----------------------------------------------------------- bars
-        y_lo = 1.2 * sy
-        y_hi = (self.r_wedge - 0.2) * sy
         kx_, ky_ = self.kr
         band = ((X / a > self.word_x0 - 2 * kx_) & (X / a < self.word_x1 + 2 * kx_)
                 & (Y > self.y_wt - ky_) & (Y < self.y_wb + ky_))
@@ -467,8 +465,6 @@ class Plate(Scene):
             return
         zy = (np.arange(y0, h, dtype=F32) + 0.5)
         self.zy = zy
-        # distance (px) of each pixel row from its cell row's line centre
-        self.zdist = (np.abs(np.mod(zy, sy) / sy - 0.5) * sy).astype(F32)
         u = (zy - y0) / zh
         self.haze = (0.06 + 0.22 * np.clip(u, 0, 1) ** 1.3).astype(F32)
         # the disc
