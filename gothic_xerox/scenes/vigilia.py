@@ -796,11 +796,11 @@ class Plate(Scene):
             tip = np.array([cx + p[0] * kx, yf + p[1] * ky])
             hand = tip + dirv * np.array([kx, ky]) * 0.9
             rs.lines(lum, np.array([tip[0] + 1.0]), np.array([tip[1] - 1.5]), np.array([hand[0]]),
-                     np.array([hand[1]]), 0.62, v1=0.22, mode="max", width=2)
-            Ht = 0.085 * ky * (1.0 + 0.08 * _n(t * 6.0, 51))
+                     np.array([hand[1]]), 1.0, v1=0.55, mode="max", width=2)
+            Ht = 0.115 * ky * (1.0 + 0.08 * _n(t * 6.0, 51))
             vx = (self._taper(t + 0.05) if self._taper(t + 0.05) is not None else p)[0] - p[0]
             lean_t = float(np.clip(-vx * 25.0 + 0.05 * _n(t * 3.0, 52), -0.6, 0.6))
             self._flames(lum, np.array([tip[0]], F32), np.array([tip[1] - 0.5], F32), np.array([Ht], F32),
-                         np.array([0.017 * kx], F32), np.array([lean_t], F32),
+                         np.array([0.020 * kx], F32), np.array([lean_t], F32),
                          np.array([0.12 * _n(t * 4.0, 53)], F32), np.array([1.0], F32), np.array([1e9], F32))
             rs.glow(lum, tip[0], tip[1] - 0.4 * Ht, 0.07 * ky, 0.16, aspect=g["asp"])
