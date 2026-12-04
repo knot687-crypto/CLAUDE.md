@@ -1,18 +1,22 @@
 """Original constructivist Cyrillic display letters for Plate III (БУНТ).
 
-Designed for this project on a cap-height-100 grid (y up from the baseline).
-Heavy condensed geometric forms in the spirit of 1920s constructivist
-posters, with stencil cuts so the letters read as cut card / stencilled
+Drawn for this project on a cap-height-100 grid (y up from the baseline).
+Heavy, condensed, strictly geometric forms in the spirit of 1920s
+constructivist poster lettering: uniform stems, square counters, 45-degree
+chamfers, one stencil cut per letter so they read as cut card / stencilled
 paint rather than a stock typeface:
 
-    Б  chamfered bowl, top bar cut free of the stem with a slanted flag end
-    У  straight descender, symmetric arms meeting at 40% height, ink trap
+    Б  flag bar with a slanted end, stencil-cut free of the stem;
+       chamfered bowl with a large square counter
+    У  symmetric V whose right arm runs on to the baseline as the
+       descender; deep crotch with an ink trap
     Н  crossbar welded to the left stem, stencil gap at the right
     Т  bar separated from the stem by a stencil gap
     !  tapered wedge over a square dot
 
-Stems are 24 units, horizontals 20 (optical compensation), counters >= 16.
-Each glyph is (advance, [filled polygons], [cut-out polygons]).
+Stems 23-24 units, horizontals 19-20 (optical compensation), counters
+>= 21 units so they survive at 10 terminal rows.  Each glyph is
+(advance, [filled polygons], [cut-out polygons]).
 """
 from __future__ import annotations
 
@@ -24,31 +28,31 @@ CAP = 100.0
 TRACK = 9.0  # inter-letter space (units)
 
 GLYPHS = {
-    "Б": (62.0, [
-        [(0, 0), (24, 0), (24, 100), (0, 100)],                        # stem
-        [(28, 80), (55, 80), (62, 100), (28, 100)],                    # flag bar, stencil-cut from stem
-        [(24, 0), (48, 0), (62, 14), (62, 44), (48, 58), (24, 58)],    # chamfered bowl
+    "Б": (66.0, [
+        [(0, 0), (24, 0), (24, 100), (0, 100)],                         # stem
+        [(29, 80), (58, 80), (66, 100), (29, 100)],                     # flag, stencil gap 24..29
+        [(24, 0), (52, 0), (66, 14), (66, 46), (52, 60), (24, 60)],     # chamfered bowl
     ], [
-        [(24, 20), (41, 20), (41, 38), (24, 38)],                      # bowl counter
+        [(24, 19), (45, 19), (45, 41), (24, 41)],                       # counter
     ]),
-    "У": (64.0, [
-        [(40, 100), (64, 100), (30, 0), (6, 0)],                       # long arm / descender
-        [(0, 100), (24, 100), (43.6, 40), (19.6, 40)],                 # short arm, merges at y=40
+    "У": (66.0, [
+        [(44, 100), (66, 100), (32, 0), (10, 0)],                       # right arm + descender
+        [(0, 100), (22, 100), (44.2, 36), (22.2, 36)],                  # left arm, ends inside it
     ], [
-        [(29.2, 77.8), (34.4, 77.8), (31.8, 69.0)],                    # ink trap deepening the crotch
+        [(30.4, 71.5), (35.8, 71.5), (33.1, 59.0)],                     # ink trap under the crotch
     ]),
-    "Н": (72.0, [
-        [(0, 0), (24, 0), (24, 100), (0, 100)],
-        [(48, 0), (72, 0), (72, 100), (48, 100)],
-        [(24, 41), (44.5, 41), (44.5, 61), (24, 61)],                  # crossbar, stencil gap at the right
+    "Н": (70.0, [
+        [(0, 0), (23, 0), (23, 100), (0, 100)],
+        [(47, 0), (70, 0), (70, 100), (47, 100)],
+        [(23, 40), (42, 40), (42, 60), (23, 60)],                       # crossbar, stencil gap 42..47
     ], []),
-    "Т": (66.0, [
-        [(0, 80), (66, 80), (66, 100), (0, 100)],
-        [(21, 0), (45, 0), (45, 76), (21, 76)],                        # stem, stencil gap under the bar
+    "Т": (68.0, [
+        [(0, 80), (68, 80), (68, 100), (0, 100)],
+        [(22, 0), (46, 0), (46, 75), (22, 75)],                         # stem, stencil gap 75..80
     ], []),
-    "!": (24.0, [
-        [(0, 100), (24, 100), (18, 31), (6, 31)],                      # tapered wedge
-        [(2, 0), (22, 0), (22, 20), (2, 20)],                          # square dot
+    "!": (26.0, [
+        [(0, 100), (26, 100), (19, 30), (7, 30)],                       # tapered wedge
+        [(3, 0), (23, 0), (23, 20), (3, 20)],                           # square dot
     ], []),
 }
 

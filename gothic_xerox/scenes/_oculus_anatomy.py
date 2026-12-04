@@ -1,15 +1,17 @@
-"""Anatomy of the right human eye for Plate I (OCULUS).
+"""Anatomy of the right human eye for Plate I (OCULUS): geometry + baked assets.
 
-Units: globe radii (R = 12 mm).  Object space: optical axis +z (cornea at +z),
-+y up, +x toward the medial (nasal) side.  The globe centre is the origin.
+Units are globe radii (R = 1 = 12 mm).  Object space: optical axis +z (the
+cornea looks down +z), +y superior, +x nasal (medial).  Globe centre = origin.
 
-Everything here is built once (textures, profile, point clouds) and cached by
-the scene; nothing in this module runs per frame.
+Proportions (Gray / Hogan): corneal radius 7 mm here (a touch steeper than the
+real 7.8 mm so the bulge reads in profile), limbus 12 mm across, central
+cornea 0.55 mm, anterior chamber 3 mm, lens 4 mm thick / 10 mm wide with
+anterior and posterior radii 10 and 6 mm, optic nerve 4 mm across leaving
+3 mm nasal of the posterior pole (the fovea sits on the optical axis), rectus
+insertions 5.5 / 6.5 / 6.9 / 7.7 mm behind the limbus (spiral of Tillaux).
 
-References for proportions: axial length ~25 mm, corneal radius of curvature
-7.8 mm, limbus diameter 11.7 mm, anterior chamber depth ~3.1 mm, lens 4 mm
-thick / 9.9 mm wide, optic nerve ~4.5 mm wide with sheaths, rectus insertions
-5.5 / 6.5 / 6.9 / 7.7 mm behind the limbus (spiral of Tillaux).
+Nothing in this module runs per frame: the scene builds these once and caches
+them at class level.
 """
 from __future__ import annotations
 
@@ -21,411 +23,458 @@ from ..engine import noise as nz
 from ..engine import raster as rs
 
 F32 = np.float32
+MM = 1.0 / 12.0
 
-# ------------------------------------------------------------------ geometry
-RC = 0.65                                   # cornea outer sphere radius
-ZC = 0.443                                  # cornea outer sphere centre (z)
-Z_LIM = (1.0 + ZC * ZC - RC * RC) / (2 * ZC)  # limbus plane  (~0.873)
-S_LIM = math.sqrt(1.0 - Z_LIM * Z_LIM)        # limbus radius (~0.488)
-APEX = ZC + RC                              # corneal apex (~1.093)
-RC_IN = 0.60                                # cornea inner sphere radius
-ZC_IN = APEX - 0.048 - RC_IN                # cornea inner sphere centre
-R_SCL_IN = 0.93                             # sclera / choroid boundary
-R_CHO_IN = 0.897                            # choroid / retina boundary
-R_RET_IN = 0.862                            # retina / vitreous boundary
-Z_ORA = 0.56                                # ora serrata
-S_ROOT, Z_ROOT = 0.462, 0.748               # iris root (angle of the chamber)
-Z_PM = 0.792                                # pupil margin rests on the lens
-IRIS_T = 0.030                              # iris thickness
-LENS_F_R, LENS_F_C = 0.83, 0.80 - 0.83      # lens anterior surface: radius, centre z
-LENS_B_R, LENS_B_C = 0.50, 0.47 + 0.50      # lens posterior surface
-RN = 0.175                                  # optic nerve radius (with sheaths)
-ZN_JOIN = -math.sqrt(1.0 - RN * RN)         # nerve meets the globe
-ZN_END = -1.92                              # cut end of the nerve stump
-PUPIL_DARK, PUPIL_BRIGHT = 0.255, 0.105     # pupil radii (dark-adapted / bright light)
+# ----------------------------------------------------------------- outer coats
+RC, ZC = 0.58, 0.58                              # cornea: anterior sphere radius, centre z
+Z_LIM = (1.0 + ZC * ZC - RC * RC) / (2.0 * ZC)   # limbus plane          (0.862)
+S_LIM = math.sqrt(1.0 - Z_LIM * Z_LIM)           # limbus radius         (0.507)
+APEX = ZC + RC                                   # corneal apex          (1.160)
+THETA_LIM = math.acos(Z_LIM)
+COR_T = 0.046                                    # central corneal thickness
+RC_IN = 0.53                                     # posterior corneal surface
+ZC_IN = APEX - COR_T - RC_IN
+R_SCL_IN = 0.935                                 # sclera   / choroid
+R_CHO_IN = 0.905                                 # choroid  / retina
+R_RET_IN = 0.872                                 # retina   / vitreous
+Z_ORA = 0.50                                     # ora serrata (retina ends)
 
-# lens equator (intersection of the two lens spheres)
-_ze = ((LENS_F_C ** 2 - LENS_B_C ** 2) - (LENS_F_R ** 2 - LENS_B_R ** 2)) / (2 * (LENS_F_C - LENS_B_C))
+# ------------------------------------------------------------------------ lens
+LENS_A, LENS_P = 0.862, 0.532                    # anterior / posterior pole z
+LF_R = 0.83                                      # anterior radius
+LF_C = LENS_A - LF_R
+LB_R = 0.50                                      # posterior radius
+LB_C = LENS_P + LB_R
+_ze = ((LF_C ** 2 - LB_C ** 2) - (LF_R ** 2 - LB_R ** 2)) / (2.0 * (LF_C - LB_C))
 LENS_EQ_Z = _ze
-LENS_EQ_S = math.sqrt(max(LENS_B_R ** 2 - (_ze - LENS_B_C) ** 2, 0.0))
+LENS_EQ_S = math.sqrt(max(LF_R ** 2 - (_ze - LF_C) ** 2, 0.0))
 
-# rectus muscles: (name, azimuth deg, insertion mm behind limbus, label)
+# ------------------------------------------------------------------------ iris
+S_ROOT = 0.480                                   # iris root (angle of the chamber)
+Z_ROOT = 0.806
+IRIS_T = 0.034                                   # stroma thickness
+PUPIL_DARK, PUPIL_BRIGHT = 0.290, 0.105          # pupil radius: dark adapted / bright light
+
+
+def lens_front(s):
+    s = np.asarray(s, F32)
+    return (LF_C + np.sqrt(np.maximum(LF_R * LF_R - s * s, 0.0))).astype(F32)
+
+
+def iris_front(s):
+    """Anterior iris surface z(s): rides on the lens near the pupil, then
+    slopes back to the root (a shallow cone, ~12 degrees)."""
+    s = np.asarray(s, F32)
+    q = np.clip((s - 0.16) / (S_ROOT - 0.16), 0.0, 1.0)
+    z_in = lens_front(np.minimum(s, 0.16)) + IRIS_T
+    return (z_in + (Z_ROOT - z_in) * (q ** 1.25)).astype(F32)
+
+
+# ---------------------------------------------------------------- optic nerve
+NERVE_EXIT = math.radians(15.0)                  # exit point: 15 deg nasal of the pole
+NERVE_TILT = math.radians(21.0)                  # runs back and medially
+NE = np.array([math.sin(NERVE_EXIT), 0.0, -math.cos(NERVE_EXIT)], F32)   # exit on the globe
+NA = np.array([math.sin(NERVE_TILT), 0.0, -math.cos(NERVE_TILT)], F32)   # axis direction
+RN = 0.170                                       # radius with dural sheath
+RN_CORE = 0.122                                  # nerve proper (pia)
+L_N = 0.90                                       # stump length beyond the exit point
+T_N0 = -0.16                                     # axis start (buried in the wall)
+N_END = (NE + L_N * NA).astype(F32)              # cut end centre (towards the annulus)
+NB1 = np.array([0.0, 1.0, 0.0], F32)             # nerve cross-section basis: superior
+NB2 = np.cross(NB1, NA).astype(F32)              # ... and nasal-ish
+
+# ------------------------------------------------------------- rectus muscles
+# (key, azimuth deg [0 = nasal, 90 = superior], insertion mm behind limbus, label)
 MUSCLES = [
     ("medialis", 0.0, 5.5, "M. RECTUS MEDIALIS"),
     ("superior", 90.0, 7.7, "M. RECTUS SUPERIOR"),
     ("lateralis", 180.0, 6.9, "M. RECTUS LATERALIS"),
     ("inferior", 270.0, 6.5, "M. RECTUS INFERIOR"),
 ]
-THETA_LIM = math.acos(Z_LIM)
+TENDON_MM = {"medialis": 3.7, "superior": 5.8, "lateralis": 8.8, "inferior": 5.5}
+ANNULUS_R = 0.34                                 # muscle origins ring around the nerve end
 
 
-def iris_z(s):
-    """Anterior iris surface height above the equatorial plane (slight cone)."""
-    q = np.clip((np.asarray(s, F32) - 0.12) / (S_ROOT - 0.12), 0.0, 1.0)
-    return (Z_PM - (Z_PM - Z_ROOT) * q ** 1.6).astype(F32)
-
-
-def lens_front_z(s):
-    return LENS_F_C + np.sqrt(np.maximum(LENS_F_R ** 2 - np.asarray(s, F32) ** 2, 0.0))
-
-
-# ------------------------------------------------------- cross-section profile
-PROF_S1 = 1.02
-PROF_Z0, PROF_Z1 = ZN_END - 0.02, APEX + 0.02
-PROF_DS = 0.0035
-PROF_DZ = 0.0035
+# ============================================================================
+# meridional section profile  P(s, z)   (rotationally symmetric part only)
+# ============================================================================
+PROF_DS = 0.003
+PROF_S1 = 1.03
+PROF_Z0, PROF_Z1 = -1.03, APEX + 0.03
 
 
 def build_profile(seed=0):
-    """Meridional section (s, z) -> light value; s = distance from the axis.
+    """Light values of a meridional section, indexed ``[z_index, s_index]``.
 
-    The iris is *not* baked in (it depends on the pupil) -- the region is left
-    as aqueous and drawn at run time.  Returns (P, inside) arrays indexed
-    [z_index, s_index].
+    The iris (depends on the pupil) and the optic nerve / disc (not
+    rotationally symmetric) are *not* baked in -- the scene draws them
+    analytically on top.  The baked region they occupy is aqueous / wall.
     """
-    ns = int(PROF_S1 / PROF_DS) + 1
-    nzz = int((PROF_Z1 - PROF_Z0) / PROF_DZ) + 1
-    s = (np.arange(ns, dtype=F32) * PROF_DS)[None, :]
-    z = (PROF_Z0 + np.arange(nzz, dtype=F32) * PROF_DZ)[:, None]
-    s = np.broadcast_to(s, (nzz, ns)).astype(F32)
-    z = np.broadcast_to(z, (nzz, ns)).astype(F32)
+    ns = int(round(PROF_S1 / PROF_DS)) + 1
+    nzz = int(round((PROF_Z1 - PROF_Z0) / PROF_DS)) + 1
+    s = np.broadcast_to((np.arange(ns, dtype=F32) * PROF_DS)[None, :], (nzz, ns)).astype(F32)
+    z = np.broadcast_to((PROF_Z0 + np.arange(nzz, dtype=F32) * PROF_DS)[:, None], (nzz, ns)).astype(F32)
     rho = np.sqrt(s * s + z * z)
     P = np.zeros((nzz, ns), F32)
+    fine = nz.fbm2(s * 55.0, z * 55.0, octaves=3, seed=seed + 3)
+    grain = nz.value2(s * 240.0, z * 240.0, seed=seed + 5)
 
-    in_globe = rho <= 1.0
     d_cor = np.sqrt(s * s + (z - ZC) ** 2)
-    in_cornea_sph = d_cor <= RC
-    in_nerve = (s <= RN) & (z >= ZN_END) & (z <= 0.0)
-    inside = in_globe | in_cornea_sph | in_nerve
+    d_cin = np.sqrt(s * s + (z - ZC_IN) ** 2)
+    in_globe = rho <= 1.0
+    in_cor = (z > Z_LIM) & (d_cor <= RC)
+    inside = in_globe | in_cor
 
-    fine = nz.fbm2(s * 60.0, z * 60.0, octaves=3, seed=seed + 3)
-    grain = nz.value2(s * 260.0, z * 260.0, seed=seed + 5)
-
-    # --- cavity: everything inside the wall
-    d_cor_in = np.sqrt(s * s + (z - ZC_IN) ** 2)
-    cavity = (rho < R_SCL_IN) | (d_cor_in < RC_IN)
-
-    # --- wall: sclera + cornea
-    wall = inside & ~cavity & (in_globe | in_cornea_sph)
-    junction = 0.80 + (s - 0.462) * ((Z_LIM - 0.80) / (S_LIM - 0.462))
-    cornea = wall & (z > junction)
+    # corneoscleral junction: line from the outer limbus to the inner angle
+    zi_j = (R_SCL_IN ** 2 - (RC_IN ** 2 - ZC_IN ** 2)) / (2.0 * ZC_IN)
+    si_j = math.sqrt(max(R_SCL_IN ** 2 - zi_j ** 2, 0.0))
+    jz = Z_LIM + (s - S_LIM) * ((zi_j - Z_LIM) / (si_j - S_LIM))
+    cavity = (rho < R_SCL_IN) | (d_cin < RC_IN)
+    wall = inside & ~cavity
+    cornea = wall & (z > jz)
     sclera = wall & ~cornea
-    P[sclera] = (0.80 + 0.07 * fine + 0.05 * (grain - 0.5))[sclera]
-    lam = np.sin(d_cor * 2 * math.pi * 75.0)
-    P[cornea] = (0.70 + 0.10 * lam + 0.04 * fine)[cornea]
 
-    # --- choroid & retina (posterior to the ora serrata)
+    # --- sclera: dense lamellar collagen (striae parallel to the surface)
+    lam_s = 0.5 + 0.5 * np.sin(rho * (2 * math.pi * 70.0) + fine * 3.0)
+    P[sclera] = (0.70 + 0.16 * lam_s + 0.06 * (grain - 0.5))[sclera]
+    # canal of Schlemm: a small dark lumen at the angle
+    sch = np.hypot(s - (si_j + 0.012), z - (zi_j + 0.03)) < 0.013
+    P[sclera & sch] = 0.08
+    # --- cornea: lamellae parallel to its surface, bright epithelium/endothelium
+    lam_c = 0.5 + 0.5 * np.sin(d_cor * (2 * math.pi * 95.0))
+    cv = 0.58 + 0.16 * lam_c + 0.04 * fine
+    cv = np.where((RC - d_cor) < 0.007, 0.95, cv)
+    cv = np.where((d_cin - RC_IN) < 0.005, 0.85, cv)
+    P[cornea] = cv[cornea]
+
+    P[cavity & inside] = 0.045                   # default: vitreous tone
     post = z < Z_ORA
-    disc = (s < 0.078) & (z < -0.80)
-    cho = cavity & post & (rho >= R_CHO_IN) & (rho < R_SCL_IN) & ~disc
-    P[cho] = (0.16 + 0.06 * (grain > 0.82))[cho]
-    ret = cavity & post & (rho >= R_RET_IN) & (rho < R_CHO_IN) & ~disc
-    # layered retina: bright ganglion-cell line inside, photoreceptor band outside
-    rr = (rho - R_RET_IN) / (R_CHO_IN - R_RET_IN)
-    P[ret] = (0.50 + 0.22 * (rr < 0.22) + 0.14 * (rr > 0.72) + 0.05 * fine)[ret]
-    # ora serrata: retina ends in little teeth
-    ora = cavity & (z >= Z_ORA) & (z < Z_ORA + 0.03 * (np.abs(np.sin(s * 90.0)) > 0.6)) & (rho >= R_RET_IN) & (
-        rho < R_SCL_IN)
-    P[ora] = 0.42
+    # fovea centralis: the retina thins to a pit on the posterior pole
+    pit = 0.024 * np.exp(-(s / 0.045) ** 2) * (z < 0)
+    r_ret_in = R_RET_IN + pit
+    # --- choroid: pigmented, vascular -> dark with speckled vessels
+    cho = cavity & post & (rho >= R_CHO_IN) & (rho < R_SCL_IN)
+    P[cho] = (0.10 + 0.16 * (grain > 0.78) + 0.04 * fine)[cho]
+    # --- retina: inner limiting line, nuclear layers, photoreceptors
+    ret = cavity & post & (rho >= r_ret_in) & (rho < R_CHO_IN)
+    rr = (rho - r_ret_in) / np.maximum(R_CHO_IN - r_ret_in, 1e-4)
+    rv = 0.42 + 0.30 * (rr < 0.18) + 0.10 * ((rr > 0.40) & (rr < 0.55)) + 0.22 * (rr > 0.80) + 0.04 * fine
+    P[ret] = rv[ret]
+    # ora serrata: the retina ends in little teeth
+    teeth = (np.abs(np.sin(s * 70.0)) > 0.55) * 0.028
+    ora = cavity & (z >= Z_ORA) & (z < Z_ORA + teeth) & (rho >= R_RET_IN) & (rho < R_CHO_IN)
+    P[ora] = 0.40
 
-    # --- ciliary body (from the ora serrata to the iris root)
-    zc_ = np.clip((z - Z_ORA) / (Z_ROOT + 0.04 - Z_ORA), 0.0, 1.0)
-    thick = 0.035 + 0.075 * zc_ ** 1.3
-    proc = (z > 0.64) & (z < Z_ROOT + 0.03)
-    thick = thick + proc * 0.028 * np.abs(np.sin(z * 170.0))
-    cil = cavity & (z >= Z_ORA) & (z <= Z_ROOT + 0.045) & (rho >= R_SCL_IN - thick) & (rho < R_SCL_IN)
-    P[cil] = (0.30 + 0.10 * fine + 0.10 * (proc & (np.abs(np.sin(z * 170.0)) > 0.7)))[cil]
+    # --- ciliary body: a wedge along the inner sclera between the ora serrata
+    #     and the iris root (bounded by polar angle), processes toward the lens
+    theta = np.arctan2(s, z)
+    th_root = math.atan2(S_ROOT - 0.01, Z_ROOT)
+    th_ora = math.acos(Z_ORA / R_SCL_IN)
+    u = np.clip((th_ora - theta) / (th_ora - th_root), 0.0, 1.0)      # 0 at the ora, 1 at the root
+    thick = 0.026 + 0.080 * u ** 1.6
+    proc = (u > 0.50)
+    folds = 0.5 + 0.5 * np.sin(theta * 260.0)
+    thick_p = thick + proc * (0.050 * np.clip((u - 0.5) * 4.0, 0, 1)) * (0.4 + 0.6 * folds)
+    cil_zone = cavity & (theta >= th_root) & (theta <= th_ora) & (rho < R_SCL_IN)
+    cil = cil_zone & (rho >= R_SCL_IN - thick_p)
+    fib = 0.5 + 0.5 * np.sin((rho * 2.0 + theta * 1.5) * 160.0)    # oblique muscle fibres
+    cval = np.where(rho >= R_SCL_IN - thick, 0.34 + 0.18 * fib, 0.24 + 0.12 * folds)
+    cval = np.where(rho < R_SCL_IN - thick_p + 0.008, 0.07, cval)      # pigmented epithelium
+    P[cil] = cval[cil]
 
-    # --- lens: inside both spheres, onion lamellae, bright capsule
-    dfl = np.sqrt(s * s + (z - LENS_F_C) ** 2)
-    dbl = np.sqrt(s * s + (z - LENS_B_C) ** 2)
-    lens = (dfl <= LENS_F_R) & (dbl <= LENS_B_R)
-    lc = 0.5 * (LENS_EQ_Z + 0.5 * (Z_PM + LENS_B_C - LENS_B_R))
-    q = np.sqrt((s / LENS_EQ_S) ** 2 + ((z - lc) / 0.17) ** 2)
-    edge = np.minimum(LENS_F_R - dfl, LENS_B_R - dbl)
-    lv = 0.55 + 0.12 * np.cos(q * 2 * math.pi * 6.0) + 0.16 * np.clip(1 - q, 0, 1) + 0.03 * fine
-    lv = np.where(edge < 0.011, 0.97, lv)
+    # --- lens: inside both spheres; onion lamellae, nucleus, bright capsule
+    dfl = np.sqrt(s * s + (z - LF_C) ** 2)
+    dbl = np.sqrt(s * s + (z - LB_C) ** 2)
+    lens = (dfl <= LF_R) & (dbl <= LB_R)
+    zc_l = LENS_EQ_Z - 0.03
+    q = np.sqrt((s / LENS_EQ_S) ** 2 + ((z - zc_l) / 0.17) ** 2)
+    edge = np.minimum(LF_R - dfl, LB_R - dbl)
+    lv = 0.50 + 0.16 * np.cos(q * 2 * math.pi * 5.5) + 0.22 * np.clip(1 - q * 1.4, 0, 1) + 0.03 * fine
+    lv = np.where(edge < 0.009, 0.98, lv)
     P[lens] = lv[lens]
 
-    # --- zonules: fibres from the lens equator to the ciliary processes
-    gap = cavity & ~lens & ~cil & (z > 0.55) & (z < Z_ROOT + 0.02) & (s > LENS_EQ_S * 0.55) & (rho < R_SCL_IN)
+    # --- zonule fibres: lens equator -> ciliary processes (on dark aqueous)
+    th_eq = math.atan2(LENS_EQ_S, LENS_EQ_Z)
+    zon_zone = cavity & ~lens & ~cil & (theta > th_eq - 0.03) & (theta < th_root + 0.30) & (
+        rho > LENS_EQ_S * 0.0 + 0.70) & (rho < R_SCL_IN) & (s > LENS_EQ_S - 0.01)
     ang = np.arctan2(z - LENS_EQ_Z, s - LENS_EQ_S)
-    fib = (np.abs(np.sin(ang * 34.0)) > 0.9) & (s > LENS_EQ_S - 0.02)
-    P[gap] = np.where(fib, 0.38, 0.05)[gap]
+    fibres = np.abs(np.sin(ang * 26.0)) > 0.84
+    P[zon_zone] = np.where(fibres, 0.36, 0.04)[zon_zone]
 
-    # --- aqueous (anterior & posterior chamber) -- iris drawn at run time
-    front = cavity & ~lens & (z > lens_front_z(np.minimum(s, LENS_F_R)) - 0.001) & (z > 0.55) & ~cil
-    P[front & (d_cor_in < RC_IN)] = 0.035
-    post_ch = cavity & ~lens & ~cil & ~gap & (z > LENS_EQ_Z - 0.05) & (z <= Z_PM + 0.01) & (s < S_ROOT)
-    P[post_ch & ~front] = 0.045
-
-    # --- vitreous body with faint fibres and Cloquet's canal
-    vit = cavity & (rho < R_RET_IN) & ~lens & ~gap & ~cil & ~(front | post_ch) & (z < LENS_EQ_Z + 0.02)
-    wisp = nz.fbm2(s * 7.0, z * 2.5, octaves=4, seed=seed + 11)
-    vv = 0.055 + 0.07 * np.clip(wisp * 1.6, 0, 1) ** 2 + 0.04 * (s < 0.045)
+    # --- aqueous: anterior + posterior chambers (the iris is drawn at run time)
+    aq = cavity & ~lens & ~cil & ~zon_zone & (z > lens_front(np.minimum(s, LF_R)) - 0.002) & (z > LENS_EQ_Z - 0.02)
+    P[aq] = 0.03
+    # --- vitreous body: faint fibrils, Cloquet's canal, hyaloid face
+    vit = cavity & ~lens & ~cil & ~zon_zone & ~aq & (rho < r_ret_in) & ~ret & ~cho
+    wisp = nz.fbm2(s * 6.0, z * 2.2, octaves=4, seed=seed + 11)
+    cloq = np.exp(-((s - 0.035 * (1 - z)) / 0.03) ** 2) * (z < LENS_P)
+    vv = 0.045 + 0.08 * np.clip(wisp * 1.7 - 0.1, 0, 1) ** 2 + 0.05 * cloq
     P[vit] = vv[vit]
-
-    # --- optic nerve head, lamina cribrosa and nerve
-    head = cavity & disc & (rho >= R_RET_IN - 0.025 + 0.03 * (s < 0.035))
-    P[head] = (0.55 + 0.06 * np.sin(s * 300.0))[head]
-    nerve = in_nerve & ~in_globe | (in_nerve & (rho >= R_SCL_IN - 0.002) & (s < RN))
-    nerve = nerve & (z < -0.85)
-    dura = nerve & (s >= RN - 0.024)
-    sub = nerve & (s >= RN - 0.036) & (s < RN - 0.024)
-    core = nerve & (s < RN - 0.036)
-    lam_cr = core & (rho <= 1.0) & (rho >= R_SCL_IN - 0.01)
-    stripes = 0.48 + 0.10 * np.sin(s * 2 * math.pi * 38.0) + 0.06 * fine
-    vessel = core & (s < 0.016)
-    vwall = core & (s >= 0.016) & (s < 0.024)
-    P[core] = stripes[core]
-    P[lam_cr] = np.where(np.sin(z * 520.0) > 0.0, 0.70, 0.28)[lam_cr]
-    P[vessel & ~lam_cr] = 0.10
-    P[vwall & ~lam_cr] = 0.74
-    P[sub] = 0.14
-    P[dura] = (0.84 + 0.05 * fine)[dura]
-
     P[~inside] = 0.0
-    return P.astype(F32), inside
+    return P.astype(F32)
 
 
-# ----------------------------------------------------------------- textures
-SCL_NT, SCL_NP = 256, 512   # sclera map: theta rows (0 = anterior pole), phi cols
+# ============================================================================
+# sclera albedo (equirectangular: rows = theta from the anterior pole, cols = phi)
+# ============================================================================
+SCL_NT, SCL_NP = 256, 512
 
 
 def build_sclera(seed=0):
-    """Equirectangular albedo of the sclera (1 = white, vessels darker)."""
     rng = np.random.default_rng(seed + 101)
-    T = np.zeros((SCL_NT, SCL_NP), F32)  # vessel darkness accumulator
+    T = np.zeros((SCL_NT, SCL_NP), F32)          # vessel darkness
     th_px = SCL_NT / math.pi
     ph_px = SCL_NP / (2 * math.pi)
 
-    def draw(path, width_v):
-        th = np.array([p[0] for p in path])
-        ph = np.array([p[1] for p in path])
-        x = (ph % (2 * math.pi)) * ph_px
-        y = th * th_px
-        # split where phi wraps
+    def draw(th, ph, vals):
+        x = (np.asarray(ph) % (2 * math.pi)) * ph_px
+        y = np.asarray(th) * th_px
         cut = np.flatnonzero(np.abs(np.diff(x)) > SCL_NP / 2)
-        segs = np.split(np.arange(len(x)), cut + 1)
-        for sg in segs:
-            if len(sg) < 2:
-                continue
-            rs.lines(T, x[sg][:-1], y[sg][:-1], x[sg][1:], y[sg][1:], width_v[sg][:-1], width_v[sg][1:],
-                     mode="max", aa=True)
+        for sg in np.split(np.arange(len(x)), cut + 1):
+            if len(sg) >= 2:
+                rs.lines(T, x[sg][:-1], y[sg][:-1], x[sg][1:], y[sg][1:], vals[sg][:-1], vals[sg][1:],
+                         mode="max", aa=True)
 
-    def vessel(th0, ph0, dth, n, strength, depth=0):
-        th, ph = th0, ph0
+    def vessel(th, ph, dth, n, strength, depth=0, step=0.011):
         heading = 0.0
-        pts = []
-        vals = []
+        ths, phs, vs = [], [], []
         for i in range(n):
-            pts.append((th, ph))
-            vals.append(strength * (1.0 - 0.55 * i / n))
-            heading += rng.normal(0, 0.35)
-            heading = float(np.clip(heading, -1.1, 1.1))
-            step = 0.012
+            ths.append(th)
+            phs.append(ph)
+            vs.append(strength * (1.0 - 0.6 * i / n))
+            heading = float(np.clip(heading + rng.normal(0, 0.32), -1.2, 1.2))
             th += dth * step * math.cos(heading)
-            ph += step * math.sin(heading) / max(math.sin(th), 0.25)
-            if th < THETA_LIM + 0.02 or th > math.pi - 0.05:
+            ph += step * math.sin(heading) / max(math.sin(th), 0.2)
+            if th < THETA_LIM + 0.015 or th > math.pi - 0.04:
                 break
-            if depth < 2 and rng.random() < 0.06:
-                vessel(th, ph, dth, int(n * 0.45), strength * 0.7, depth + 1)
-        if len(pts) > 1:
-            draw(pts, np.array(vals, F32))
+            if depth < 3 and rng.random() < 0.07:
+                vessel(th, ph, dth, int(n * 0.5), strength * 0.75, depth + 1, step)
+        if len(ths) > 1:
+            draw(np.array(ths), np.array(phs), np.array(vs, F32))
 
-    # conjunctival / episcleral vessels: from the equator toward the limbus
-    for k in range(34):
-        ph0 = rng.random() * 2 * math.pi
-        th0 = math.radians(rng.uniform(70, 98))
-        vessel(th0, ph0, -1.0, int(rng.integers(30, 60)), rng.uniform(0.35, 0.65))
-    # anterior ciliary arteries leaving the rectus tendons
+    # conjunctival / episcleral vessels, thickest toward the canthi (nasal/temporal)
+    for _ in range(46):
+        side = 0.0 if rng.random() < 0.5 else math.pi
+        ph0 = side + rng.normal(0, 0.55) if rng.random() < 0.7 else rng.random() * 2 * math.pi
+        vessel(math.radians(rng.uniform(72, 100)), ph0, -1.0, int(rng.integers(28, 58)), rng.uniform(0.45, 0.85))
+    # anterior ciliary arteries leaving each rectus tendon toward the limbus
     for (_, az, mm, _) in MUSCLES:
-        for off in (-0.16, 0.16):
-            vessel(THETA_LIM + (mm + 1.0) / 12.0, math.radians(az) + off, -1.0, 26, 0.7)
-    # posterior: short ciliary arteries around the nerve, vortex veins
-    for k in range(16):
-        ph0 = k * 2 * math.pi / 16 + rng.normal(0, 0.1)
-        vessel(math.radians(rng.uniform(158, 166)), ph0, -1.0, int(rng.integers(8, 16)), 0.55)
+        for off in (-0.14, 0.0, 0.14):
+            vessel(THETA_LIM + (mm + 0.6) * MM, math.radians(az) + off, -1.0, 22, 0.8)
+    # long posterior ciliary arteries along the horizontal meridian
+    for ph0 in (0.0, math.pi):
+        ths = np.linspace(math.radians(160), math.radians(80), 60)
+        phs = ph0 + 0.03 * np.sin(np.linspace(0, 9, 60))
+        draw(ths, phs, np.linspace(0.75, 0.45, 60).astype(F32))
+    # short posterior ciliary arteries around the nerve exit
+    for k in range(14):
+        vessel(math.radians(rng.uniform(150, 160)), k * 2 * math.pi / 14 + rng.normal(0, 0.12), -1.0,
+               int(rng.integers(6, 12)), 0.6)
+    # four vortex veins just behind the equator, oblique quadrants (star shaped)
     for az in (45, 135, 225, 315):
-        for j in range(5):
-            ang = j * 2 * math.pi / 5 + rng.normal(0, 0.2)
-            th0 = math.radians(103)
-            pts = [(th0 + 0.012 * i * math.cos(ang), math.radians(az) + 0.012 * i * math.sin(ang) / 0.97)
-                   for i in range(9)]
-            draw(pts, np.linspace(0.75, 0.25, len(pts)).astype(F32))
-    # capillary haze near the limbus
+        for j in range(6):
+            a = j * 2 * math.pi / 6 + rng.normal(0, 0.25)
+            n = 10
+            ths = math.radians(104) + 0.013 * np.arange(n) * math.cos(a)
+            phs = math.radians(az) + 0.013 * np.arange(n) * math.sin(a) / 0.97
+            draw(ths, phs, np.linspace(0.9, 0.3, n).astype(F32))
     th = (np.arange(SCL_NT, dtype=F32)[:, None] + 0.5) / th_px
     ph = (np.arange(SCL_NP, dtype=F32)[None, :] + 0.5) / ph_px
-    haze = np.clip(nz.ridged2(ph * 14.0, th * 22.0, octaves=3, seed=seed + 7) - 0.62, 0, 1) * 1.6
-    near = np.clip(1.0 - (th - THETA_LIM) / 0.45, 0, 1) ** 2
-    T = np.maximum(T, (haze * near).astype(F32) * 0.5)
-    stip = nz.value2(ph * 80.0, th * 80.0, seed=seed + 9)
-    alb = 1.0 - 0.55 * np.clip(T, 0, 1) - 0.06 * stip
-    # greyish limbal zone
-    alb = alb * (0.78 + 0.22 * np.clip((th - THETA_LIM) / 0.12, 0, 1))
+    # capillary haze near the limbus
+    haze = np.clip(nz.ridged2(ph * 16.0, th * 24.0, octaves=3, seed=seed + 7) - 0.6, 0, 1) * 1.7
+    near = np.clip(1.0 - (th - THETA_LIM) / 0.5, 0, 1) ** 2
+    T = np.maximum(T, (haze * near).astype(F32) * 0.45)
+    stip = nz.value2(ph * 70.0, th * 70.0, seed=seed + 9)
+    alb = 1.0 - 0.62 * np.clip(T, 0, 1) - 0.07 * stip
+    # greyish limbal zone (the sclera is thinner and translucent there)
+    alb = alb * (0.72 + 0.28 * np.clip((th - THETA_LIM) / 0.14, 0, 1))
     return alb.astype(F32)
 
 
-IRIS_NR, IRIS_NA = 96, 720
+# ============================================================================
+# iris albedo over (rho, angle):  rho 0 = pupil margin, 1 = iris root
+# ============================================================================
+IRIS_NR, IRIS_NA = 72, 720
+COLLARETTE = 0.32
 
 
 def build_iris(seed=0):
-    """Iris albedo over (rho, angle); rho 0 = pupil margin, 1 = iris root."""
     rho = (np.arange(IRIS_NR, dtype=F32)[:, None] + 0.5) / IRIS_NR
     a = (np.arange(IRIS_NA, dtype=F32)[None, :] + 0.5) / IRIS_NA * 2 * math.pi
-    ai = a / (2 * math.pi) * 180.0  # angular coordinate for noise (180 units around)
-    fib = nz.fbm2(ai * 1.3, rho * 2.2, octaves=3, seed=seed + 21)
-    fib2 = nz.perlin2(ai * 3.1, rho * 5.0, seed=seed + 22)
-    base = 0.50 + 0.20 * fib + 0.10 * fib2
-    # collarette: wavy raised ring
-    rc = 0.33 + 0.035 * np.sin(a * 7.0 + 1.3) + 0.02 * nz.perlin2(ai * 0.2, 0.5, seed=seed + 23)
-    coll = np.exp(-((rho - rc) / 0.03) ** 2)
-    base = base + 0.30 * coll
+    rho = np.broadcast_to(rho, (IRIS_NR, IRIS_NA))
+    a = np.broadcast_to(a, (IRIS_NR, IRIS_NA))
+    # radial trabeculae: wavy spokes (fewer, bolder ones in the pupillary zone)
+    warp = 0.07 * nz.perlin2(a * 3.0, rho * 2.5, seed=seed + 21) + 0.025 * np.sin(rho * 9.0 + a * 2.0)
+    sp_out = 0.5 + 0.5 * np.cos((a + warp) * 46.0)
+    sp_in = 0.5 + 0.5 * np.cos((a + warp * 0.6) * 30.0)
+    spokes = np.where(rho < COLLARETTE, sp_in, sp_out) ** 2.2
+    jitter = nz.value2(a * 22.0, rho * 5.0, seed=seed + 22)
+    base = 0.24 + 0.50 * spokes * (0.55 + 0.45 * jitter)
+    # collarette: raised zig-zag ring
+    rc = COLLARETTE + 0.028 * np.sin(a * 11.0 + 1.3) + 0.012 * np.sin(a * 23.0)
+    coll = np.exp(-((rho - rc) / 0.028) ** 2)
+    base = np.maximum(base, 0.30 + 0.62 * coll)
     # pupillary zone darker and finer
-    base = np.where(rho < rc, base * 0.80, base)
-    # crypts of Fuchs
-    f1, f2, cid = nz.worley2(ai * 0.9, rho * 9.0, seed=seed + 24)
-    crypt = (f1 < 0.30) & (((rho > rc - 0.08) & (rho < rc + 0.16)) | ((rho > 0.78) & (rho < 0.9))) & (
-        (cid & np.uint32(3)) != 0)
-    base = np.where(crypt, 0.10 + 0.08 * f1, base)
-    # contraction furrows (broken concentric arcs)
-    brk = nz.value2(ai * 0.08, rho * 2.0, seed=seed + 25) > 0.45
-    for r0 in (0.60, 0.72, 0.84):
-        base = base - 0.25 * np.exp(-((rho - r0) / 0.012) ** 2) * brk
-    # pupillary ruff and limbal darkening
-    ruff = rho < 0.045
-    base = np.where(ruff, 0.18 + 0.35 * (np.sin(a * 140.0) > 0.2), base)
-    base = base * (1.0 - 0.75 * np.clip((rho - 0.86) / 0.14, 0, 1) ** 1.5)
+    base = np.where(rho < rc - 0.03, base * 0.72, base)
+    # crypts of Fuchs: dark radial lacunae either side of the collarette and at the periphery
+    f1, _, cid = nz.worley2(a * 8.0, rho * 7.0, seed=seed + 24)
+    zone = ((rho > rc + 0.03) & (rho < rc + 0.22)) | ((rho > 0.80) & (rho < 0.92))
+    crypt = (f1 < 0.33) & zone & ((cid & np.uint32(3)) != 0)
+    base = np.where(crypt, 0.05 + 0.10 * f1, base)
+    # contraction furrows: broken concentric arcs in the ciliary zone
+    brk = nz.value2(a * 2.5, rho * 1.5, seed=seed + 25) > 0.42
+    for r0 in (0.62, 0.74, 0.86):
+        base = base - 0.30 * np.exp(-((rho - r0) / 0.014) ** 2) * brk
+    # pupillary ruff: beaded pigment rim at the margin
+    ruff = rho < 0.06
+    base = np.where(ruff, 0.10 + 0.45 * (np.sin(a * 120.0) > 0.3), base)
+    # limbal darkening toward the root
+    base = base * (1.0 - 0.80 * np.clip((rho - 0.84) / 0.16, 0, 1) ** 1.4)
     return np.clip(base, 0.02, 1.0).astype(F32)
 
 
-def build_nerve_cap(n=96, seed=0):
-    """Cross-section of the cut optic nerve, square map over [-RN, RN]^2."""
+# ============================================================================
+# optic nerve cut end: fascicles, septa, central artery & vein, sheaths
+# ============================================================================
+def build_nerve_cap(n=128, seed=0):
+    """Square map over [-RN, RN]^2 in the (NB2, NB1) basis."""
     u = (np.arange(n, dtype=F32) + 0.5) / n * 2 - 1
     x, y = np.meshgrid(u * RN, u * RN)
     s = np.sqrt(x * x + y * y)
-    f1, f2, _ = nz.worley2(x * 55.0, y * 55.0, seed=seed + 31)
-    fasc = np.where(f2 - f1 < 0.12, 0.22, 0.62 + 0.1 * (f1 < 0.2))
-    img = np.where(s < RN - 0.036, fasc, 0.0)
-    img = np.where((s >= RN - 0.036) & (s < RN - 0.024), 0.14, img)
-    img = np.where((s >= RN - 0.024) & (s <= RN), 0.86, img)
-    for cx in (-0.016, 0.016):
+    f1, f2, _ = nz.worley2(x * 60.0, y * 60.0, seed=seed + 31)
+    fasc = np.where(f2 - f1 < 0.11, 0.16, 0.58 + 0.16 * (f1 < 0.22))
+    img = np.where(s < RN_CORE, fasc, 0.0)
+    img = np.where((s >= RN_CORE - 0.006) & (s < RN_CORE), 0.85, img)      # pia
+    img = np.where((s >= RN_CORE) & (s < RN - 0.026), 0.06, img)           # subarachnoid space
+    img = np.where((s >= RN - 0.026) & (s <= RN), 0.88, img)              # dura
+    for cx, r_out, r_in in ((-0.017, 0.016, 0.010), (0.016, 0.019, 0.013)):   # artery, vein
         d = np.sqrt((x - cx) ** 2 + y * y)
-        img = np.where(d < 0.013, 0.78, img)
-        img = np.where(d < 0.008, 0.08, img)
+        img = np.where(d < r_out, 0.92, img)
+        img = np.where(d < r_in, 0.03, img)
     return img.astype(F32)
 
 
-# --------------------------------------------------------------- muscles
-def build_muscles(spacing, seed=0):
-    """Point clouds of the four recti.
+# ============================================================================
+# rectus muscles: geodesic wrap around the globe, then a straight belly to the
+# annulus of Zinn around the nerve; stored as point clouds of the outer surface
+# ============================================================================
+def _ring_point(az):
+    return (N_END + ANNULUS_R * (math.cos(az) * NB2 + math.sin(az) * NB1)).astype(F32)
 
-    Returns dict with points (N,3), normals (N,3), albedo (N,), muscle id (N,)
-    and per-muscle label anchors (object space).
+
+def muscle_path(az, ins_mm):
+    """Spine of one rectus: returns (P_ins, e1, e2, b, phiT, O, rT).
+
+    The spine runs along the great circle through the insertion and the
+    origin O, wraps to the tangent point at angle ``phiT`` (radius ``rT``)
+    and then leaves the globe in a straight line to O.
     """
-    rng = np.random.default_rng(seed + 41)
-    P, Nn, A, I = [], [], [], []
-    anchors = {}
-    end_s, end_z = 0.36, ZN_END + 0.08
-    for mid, (name, az_deg, ins_mm, label) in enumerate(MUSCLES):
-        az = math.radians(az_deg)
-        e = np.array([math.cos(az), math.sin(az), 0.0], F32)
-        wdir = np.array([-math.sin(az), math.cos(az), 0.0], F32)
-        zax = np.array([0.0, 0.0, 1.0], F32)
-        th_ins = THETA_LIM + ins_mm / 12.0
-        # tangent departure on the circle of radius rdep toward the cut end
-        rdep = 1.10
-        Rp = math.hypot(end_s, end_z)
-        gam = math.atan2(end_s, -end_z)
-        th_dep = math.pi / 2 + (math.asin(min(rdep / Rp, 0.999)) - gam)
+    th = THETA_LIM + ins_mm * MM
+    P = np.array([math.sin(th) * math.cos(az), math.sin(th) * math.sin(az), math.cos(th)], F32)
+    O = _ring_point(az)
+    e1 = P
+    e2 = O - float(O @ e1) * e1
+    e2 = e2 / float(np.linalg.norm(e2))
+    b = np.cross(e1, e2).astype(F32)
+    phiO = math.atan2(float(O @ e2), float(O @ e1))
+    rT = 1.07
+    phiT = max(phiO - math.acos(min(rT / float(np.linalg.norm(O)), 0.999)), 0.05)
+    return P, e1, e2, b, phiT, O, rT
 
-        # ---- wrapped part: dome band hugging the globe
-        L_wrap = (th_dep - th_ins) * 1.05
-        nu = max(int(L_wrap / spacing), 8)
-        u = np.linspace(0.0, 1.0, nu, dtype=F32)
-        th = th_ins + (th_dep - th_ins) * u
-        tendon = np.clip(1.0 - (th - th_ins) / 0.22, 0, 1)
-        Wd = (0.84 * tendon + 0.56 * (1 - tendon))
-        Hd = (0.025 * tendon + 0.21 * (1 - tendon) * np.clip((th - th_ins) / 0.5, 0.25, 1.0))
-        rows = []
+
+def build_muscles(spacing, seed=0):
+    """Point clouds of the four recti.  Returns a dict of arrays:
+    points, normals, albedo, ids, gloss (tendon sheen) and per-muscle label
+    anchors {label: (point, normal)} in object space."""
+    rng = np.random.default_rng(seed + 41)
+    P_, N_, A_, I_, G_ = [], [], [], [], []
+    anchors = {}
+    for mid, (key, az_deg, ins_mm, label) in enumerate(MUSCLES):
+        az = math.radians(az_deg)
+        _, e1, e2, b, phiT, O, rT = muscle_path(az, ins_mm)
+        tendon = TENDON_MM[key] * MM
+        # ---------------------------------------------- wrapped part (dome band)
+        L_wrap = phiT
+        nu = max(int(L_wrap / spacing), 6)
         for i in range(nu):
-            sth = math.sin(th[i])
-            nv = max(int(Wd[i] / spacing * 1.1), 6)
+            ph = (i + 0.5) / nu * phiT
+            ten = float(np.clip(1.0 - ph / tendon, 0.0, 1.0))           # 1 at the insertion
+            grow = float(np.clip(ph / max(tendon * 1.6, 1e-3), 0.0, 1.0))
+            W = 0.86 * ten + 0.56 * (1 - ten)
+            H = 0.025 + 0.165 * grow ** 0.8
+            sdir = math.cos(ph) * e1 + math.sin(ph) * e2                 # spine (unit sphere)
+            tdir = -math.sin(ph) * e1 + math.cos(ph) * e2
+            nv = max(int(W / spacing * 1.15), 6)
             v = np.linspace(-1.0, 1.0, nv, dtype=F32)
-            dphi = v * (Wd[i] * 0.5) / max(sth, 0.3)
-            ph = az + dphi
+            ang = v * (W * 0.5)
+            dirs = sdir[None, :] * np.cos(ang)[:, None] + b[None, :] * np.sin(ang)[:, None]
             dome = np.sqrt(np.clip(1 - v * v, 0, 1))
-            r = 1.004 + Hd[i] * dome
-            pts = np.stack([r * sth * np.cos(ph), r * sth * np.sin(ph), r * math.cos(th[i])], -1)
-            # normal: radial tilted by the dome slope across the width
-            radial = pts / np.linalg.norm(pts, axis=1, keepdims=True)
-            side = np.stack([-np.sin(ph), np.cos(ph), np.zeros_like(ph)], -1)
-            slope = -v / np.maximum(dome, 0.15) * (Hd[i] / max(Wd[i] * 0.5, 1e-3))
-            nrm = radial + side * slope[:, None]
+            r = 1.004 + H * dome
+            pts = dirs * r[:, None]
+            slope = -v / np.maximum(dome, 0.2) * (H / max(W * 0.5, 1e-3))
+            side = np.cross(tdir[None, :], dirs)
+            nrm = dirs + side * slope[:, None]
             nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
-            fibre = 0.78 + 0.22 * np.sin(v * math.pi * 7.0 + rng.normal(0, 0.15))
-            alb = np.where(tendon[i] > 0.3, 0.92 + 0.0 * v, 0.56 * fibre + 0.04)
-            rows.append((pts, nrm, alb))
-        for pts, nrm, alb in rows:
-            P.append(pts)
-            Nn.append(nrm)
-            A.append(alb)
-            I.append(np.full(len(pts), mid))
-        # ---- free part: elliptical tube from the departure point to the cut end
-        D = rdep * (math.sin(th_dep) * e + math.cos(th_dep) * zax)
-        E = end_s * e + end_z * zax
-        L_free = float(np.linalg.norm(E - D))
-        tdir = (E - D) / L_free
-        ndir = np.cross(wdir, tdir)
-        ndir /= np.linalg.norm(ndir)
-        if np.dot(ndir, D) < 0:
-            ndir = -ndir
-        nu = max(int(L_free / spacing), 8)
-        u = np.linspace(0.0, 1.0, nu, dtype=F32)
-        W = 0.56 * (1 - u) + 0.36 * u
-        H = 0.21 * (1 - u) + 0.17 * u
-        H = H * (1.0 + 0.25 * np.sin(u * math.pi))  # belly
+            fib = 0.5 + 0.5 * np.sin(v * math.pi * 6.0 + 0.7 * mid + 0.3 * math.sin(ph * 9))
+            alb = np.where(ten > 0.05, 0.80 + 0.12 * fib, 0.40 + 0.30 * fib)
+            P_.append(pts.astype(F32))
+            N_.append(nrm.astype(F32))
+            A_.append(alb.astype(F32))
+            G_.append(np.full(nv, 0.9 if ten > 0.05 else 0.25, F32))
+            I_.append(np.full(nv, mid, np.int16))
+        # ---------------------------------------------- free belly (elliptic tube)
+        C0 = (math.cos(phiT) * e1 + math.sin(phiT) * e2) * rT
+        L_free = float(np.linalg.norm(O - C0))
+        tdir = (O - C0) / L_free
+        hdir = np.cross(tdir, b)
+        if float(hdir @ C0) < 0:
+            hdir = -hdir
+        nu = max(int(L_free / spacing), 6)
         for i in range(nu):
-            C = D + tdir * (L_free * u[i])
-            per = math.pi * (W[i] + H[i]) * 0.5
-            nw = max(int(per / spacing * 1.1), 10)
+            u = (i + 0.5) / nu
+            W = 0.56 * (1 - u) + 0.40 * u
+            H = (0.19 * (1 - u) + 0.16 * u) * (1.0 + 0.22 * math.sin(u * math.pi))
+            C = C0 + tdir * (L_free * u)
+            per = math.pi * (W + H) * 0.5
+            nw = max(int(per / spacing * 1.15), 10)
             om = np.linspace(0, 2 * math.pi, nw, endpoint=False, dtype=F32)
-            a_ = np.cos(om)[:, None]
-            b_ = np.sin(om)[:, None]
-            pts = C[None, :] + a_ * (W[i] * 0.5) * wdir[None, :] + b_ * (H[i] * 0.5) * ndir[None, :]
-            nrm = a_ / (W[i] * 0.5) * wdir[None, :] + b_ / (H[i] * 0.5) * ndir[None, :]
+            ca, sa = np.cos(om)[:, None], np.sin(om)[:, None]
+            pts = C[None, :] + ca * (W * 0.5) * b[None, :] + sa * (H * 0.5) * hdir[None, :]
+            nrm = ca / (W * 0.5) * b[None, :] + sa / (H * 0.5) * hdir[None, :]
             nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
-            fibre = 0.78 + 0.22 * np.sin(np.cos(om) * math.pi * 6.0)
-            P.append(pts.astype(F32))
-            Nn.append(nrm.astype(F32))
-            A.append((0.54 * fibre + 0.04).astype(F32))
-            I.append(np.full(len(pts), mid))
-        # cut end cap (cross-section of the belly: perimysium rim, fascicles)
-        Wc, Hc = W[-1] * 0.5, H[-1] * 0.5
-        nr = max(int(max(Wc, Hc) / spacing), 4)
+            fib = 0.5 + 0.5 * np.sin(np.cos(om) * math.pi * 6.0 + 0.7 * mid)
+            P_.append(pts.astype(F32))
+            N_.append(nrm.astype(F32))
+            A_.append((0.40 + 0.30 * fib).astype(F32))
+            G_.append(np.full(nw, 0.25, F32))
+            I_.append(np.full(nw, mid, np.int16))
+        # ---------------------------------------------- cut end of the belly
+        Wc, Hc = 0.20, 0.08
+        nr = max(int(Wc / spacing), 4)
         caps = []
         for j in range(nr + 1):
-            rr = j / max(nr, 1)
+            rr = j / nr
             nw = max(int(2 * math.pi * rr * Wc / spacing), 1)
             om = np.linspace(0, 2 * math.pi, nw, endpoint=False, dtype=F32)
-            pts = E[None, :] + rr * (np.cos(om)[:, None] * Wc * wdir[None, :] + np.sin(om)[:, None] * Hc * ndir[None, :])
-            caps.append(pts)
+            caps.append(O[None, :] + rr * (np.cos(om)[:, None] * Wc * b[None, :]
+                                           + np.sin(om)[:, None] * Hc * hdir[None, :]))
         cp = np.concatenate(caps).astype(F32)
-        rr = np.sqrt(((cp - E) @ wdir / Wc) ** 2 + ((cp - E) @ ndir / Hc) ** 2)
-        speck = nz.value2(cp[:, 0] * 90 + mid * 7, cp[:, 1] * 90 + cp[:, 2] * 90, seed=seed + 43)
-        P.append(cp)
-        Nn.append(np.repeat(tdir[None, :], len(cp), 0).astype(F32))
-        A.append(np.where(rr > 0.86, 0.9, 0.45 + 0.3 * (speck > 0.6)).astype(F32))
-        I.append(np.full(len(cp), mid))
-        # anchor on top of the belly, on the globe just behind the equator
-        tha = math.radians(100.0)
-        r_top = 1.004 + 0.21
-        anchors[label] = (np.array([r_top * math.sin(tha) * math.cos(az), r_top * math.sin(tha) * math.sin(az),
-                                    r_top * math.cos(tha)], F32), mid)
-    pts = np.concatenate(P).astype(F32)
-    nrm = np.concatenate(Nn).astype(F32)
-    alb = np.concatenate(A).astype(F32)
-    ids = np.concatenate(I).astype(np.int16)
-    # nothing inside the globe (the dome's underside is hidden by the sclera)
+        q = np.sqrt((((cp - O) @ b) / Wc) ** 2 + (((cp - O) @ hdir) / Hc) ** 2)
+        speck = nz.value2(cp[:, 0] * 80 + mid * 7, cp[:, 1] * 80 + cp[:, 2] * 80, seed=seed + 43)
+        P_.append(cp)
+        N_.append(np.repeat(tdir[None, :], len(cp), 0).astype(F32))
+        A_.append(np.where(q > 0.84, 0.92, 0.30 + 0.35 * (speck > 0.55)).astype(F32))
+        G_.append(np.full(len(cp), 0.1, F32))
+        I_.append(np.full(len(cp), mid, np.int16))
+        # label anchor: crest of the belly a little behind the tangent point
+        Ca = C0 + tdir * (L_free * 0.22)
+        anchors[label] = ((Ca + hdir * 0.11).astype(F32), hdir.astype(F32))
+        _ = rng  # (reserved for jitter; geometry is deterministic)
+    pts = np.concatenate(P_).astype(F32)
+    nrm = np.concatenate(N_).astype(F32)
+    alb = np.concatenate(A_).astype(F32)
+    gl = np.concatenate(G_).astype(F32)
+    ids = np.concatenate(I_).astype(np.int16)
     keep = np.linalg.norm(pts, axis=1) > 1.0015
-    return dict(points=pts[keep], normals=nrm[keep], albedo=alb[keep], ids=ids[keep], anchors=anchors)
+    return dict(points=pts[keep], normals=nrm[keep], albedo=alb[keep], gloss=gl[keep], ids=ids[keep],
+                anchors=anchors)

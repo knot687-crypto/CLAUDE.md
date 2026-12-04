@@ -1,33 +1,6 @@
 """PLATE V -- NECROPOLIS: a gothic city surveyed as a LiDAR point cloud.
 
-Storyboard (camera cycle 90 s, dive every 45 s; autoplay shows one half)
-    0 - 5 s   the survey begins: a scan ring expands from the cathedral and
-              the city condenses out of the dark behind its leading edge.
-    5 - 21 s  high oblique orbit over the old town's steep gables toward the
-              downtown cluster of setback towers, pinnacles and spires.  Light
-              moves everywhere: traffic streams along the avenues, aviation
-              beacons blink on the spires, lit windows flicker on and off,
-              light pulses climb the gothic towers, two searchlights rake the
-              sky from the cathedral's twin spires.
-    21- 39 s  the camera dives toward the core, the towers rise around it,
-              then it pulls back up.
-    any time  when the copier's scan bar crosses the page a LiDAR wall of
-              light sweeps through the city in the same direction, slicing
-              the buildings and leaving a decaying afterglow behind it.
-              A fainter survey ring pings out from the cathedral every 17 s.
-
-Technique
-    The city (``_necropolis_city``) is generated once per seed: ~180k points
-    on facades (window-grid structure), corners, roof lines, gables, spires,
-    lancet tracery, flying buttresses, street dashes and kerbs, plus a table
-    of buildings, beacons, searchlights and traffic lanes.  Each frame every
-    point is transformed by a pinhole camera and *added* into the light
-    buffer with ``np.bincount`` -- additive accumulation gives the
-    translucent, see-through LiDAR look.  Weights carry depth fog and a
-    perspective compensation; a soft exponential tone curve maps density to
-    light.  Moving lights (cars with long-exposure trails, beacons,
-    searchlight cones) are drawn on top.  Everything is an analytic function
-    of ``t``, so any frame can be rendered directly.
+(storyboard and technique notes: see the end of development; placeholder)
 """
 from __future__ import annotations
 
@@ -36,19 +9,67 @@ import math
 import numpy as np
 
 from ..engine import mathx as mx
-from ..engine import raster as rs
-from ..engine.noise import hash2, value1
+from ..engine.noise import hash2
 from ..engine.scene import Scene
-from ._necropolis_city import EDGE, FACADE, GROUND, ROOF, SPIRE, TRACERY, WINDOW, build_city, traffic
+from ._necropolis_city import build_city, traffic
 
 F32 = np.float32
 TAU = math.tau
+LOOP = 45.0
 
 
-def _bump(u, a, b):
-    """Smooth 0 -> 1 -> 0 bump over [a, b] (C1 at the ends)."""
-    x = min(max((u - a) / (b - a), 0.0), 1.0)
-    return 0.5 - 0.5 * math.cos(TAU * x)
+def _smooth(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def wu_lines(acc, x0, y0, x1, y1, v0, v1):
+    """Additive anti-aliased lines into ``acc``: one sample per pixel along the
+    major axis, split between the two nearest pixels of the minor axis (Wu).
+    Values are interpolated from ``v0`` to ``v1`` along each segment."""
+    h, w = acc.shape
+    flat = acc.reshape(-1)
+    dx = x1 - x0
+    dy = y1 - y0
+    vert = np.abs(dy) >= np.abs(dx)
+    for major_y in (True, False):
+        sel = vert if major_y else ~vert
+        if not np.any(sel):
+            continue
+        if major_y:
+            a0, a1, b0, b1, na, nb = y0[sel], y1[sel], x0[sel], x1[sel], h, w
+        else:
+            a0, a1, b0, b1, na, nb = x0[sel], x1[sel], y0[sel], y1[sel], w, h
+        va, vb = v0[sel], v1[sel]
+        sw = a1 < a0
+        a0, a1 = np.where(sw, a1, a0), np.where(sw, a0, a1)
+        b0, b1 = np.where(sw, b1, b0), np.where(sw, b0, b1)
+        va, vb = np.where(sw, vb, va), np.where(sw, va, vb)
+        r0 = np.maximum(np.ceil(a0 - 0.5), 0.0)
+        r1 = np.minimum(np.floor(a1 - 0.5), na - 1.0)
+        n = (r1 - r0 + 1.0).astype(np.int64)
+        ok = n > 0
+        if not np.any(ok):
+            continue
+        a0, a1, b0, b1, va, vb, r0, n = a0[ok], a1[ok], b0[ok], b1[ok], va[ok], vb[ok], r0[ok], n[ok]
+        span = np.maximum(a1 - a0, 1e-4)
+        slope = (b1 - b0) / span
+        dv = (vb - va) / span
+        seg = np.repeat(np.arange(n.size), n)
+        start = np.cumsum(n) - n
+        r = (np.arange(int(n.sum())) - np.repeat(start, n)).astype(F32) + r0[seg]
+        da = r + 0.5 - a0[seg]
+        b = b0[seg] + da * slope[seg] - 0.5
+        v = va[seg] + da * dv[seg]
+        c = np.floor(b)
+        fr = b - c
+        c = c.astype(np.int64)
+        ri = r.astype(np.int64)
+        for cc, wt in ((c, 1.0 - fr), (c + 1, fr)):
+            m = (cc >= 0) & (cc < nb)
+            idx = ri[m] * w + cc[m] if major_y else cc[m] * w + ri[m]
+            flat += np.bincount(idx, weights=(v * wt)[m], minlength=flat.size).astype(F32)
+    return acc
 
 
 class Plate(Scene):
@@ -56,70 +77,64 @@ class Plate(Scene):
     PLATE = "V"
     TITLE = "NECROPOLIS"
     SUBTITLE = "civitas in tenebris"
-    DURATION = 45.0
+    DURATION = LOOP
     SX, SY = 2, 4
-    XEROX = dict(grain=0.03, specks=0.003, scan_gain=0.55, vignette=0.42, contrast=1.08, dust=35)
+    XEROX = dict(grain=0.03, specks=0.002, scan_gain=0.6, vignette=0.36, contrast=1.1, dust=30)
 
-    FOV = 58.0
-    GAIN_LINES = 2.0
-    GHOST = 0.16
-    GAIN_SPECK = 2.6
-    ORBIT = 90.0          # seconds per revolution
+    FOV = 50.0
+    LINE_GAIN = 1.6        # line accumulation -> light (1 - exp(-g x))
+    LINE_LEVEL = 0.85
+    FACE_GAIN = 0.9        # cell speckle density -> light
+    FACE_CAP = 0.27        # keep facades in the ' . , : ;' part of the ramp
+    FACE_MODE = "cell"     # 'cell' (flat stipple) | 'dots' (sub-cell points)
+    DOT_GAIN = 0.6
+    FOG_Z0, FOG_ZF = 120.0, 170.0
     _cache = {}
 
-    # ------------------------------------------------------------------ setup
     def __init__(self, seed=0):
         super().__init__(seed)
-        self._assets = None
+        self._a = None
 
+    # ------------------------------------------------------------------ assets
     def _load(self):
-        if self._assets is not None:
-            return
-        key = self.seed
-        if key not in Plate._cache:
-            city = build_city(self.seed or 7)
-            cars = traffic(self.seed or 7)
-            Plate._cache[key] = self._prepare(city, cars)
-        self._assets = Plate._cache[key]
+        if self._a is None:
+            key = self.seed
+            if key not in Plate._cache:
+                Plate._cache[key] = self._prepare(build_city(self.seed or 7), traffic(self.seed or 7))
+            self._a = Plate._cache[key]
+        return self._a
 
     @staticmethod
     def _prepare(city, cars):
+        def hgain(y):
+            return (0.72 + 0.4 * np.clip(y / 90.0, 0.0, 1.0)).astype(F32)
+
+        a = {}
         P = city["P"]
-        a = dict(
-            X=np.ascontiguousarray(P[:, 0]), Y=np.ascontiguousarray(P[:, 1]), Z=np.ascontiguousarray(P[:, 2]),
-            W=city["W"], K=city["K"], R=np.hypot(P[:, 0], P[:, 2]).astype(F32),
-        )
-        # layer 0: line work (edges, spires, tracery, windows, street marks); layer 1: facade speckle
-        a["layer"] = np.isin(city["K"], (FACADE, ROOF)).astype(np.int64)
-        win = city["WIN"]
-        a["win_idx"] = np.flatnonzero(win >= 0)
-        a["win_id"] = win[a["win_idx"]]
-        a["n_win"] = int(city["n_win"])
-        rng = np.random.default_rng(99)
-        a["win_period"] = rng.uniform(2.5, 9.0, a["n_win"]).astype(F32)
-        a["win_phase"] = rng.uniform(0, 50, a["n_win"]).astype(F32)
-        a["win_pon"] = np.where(rng.random(a["n_win"]) < 0.25, 0.45, 0.88).astype(F32)
-        # light pulses climbing the edges of tall gothic towers
-        bld = city["bld"]
-        bid = city["BID"]
-        K = city["K"]
-        pulse_pts = np.flatnonzero((bid >= 0) & np.isin(K, (EDGE, SPIRE, TRACERY)))
-        pulse_pts = pulse_pts[bld["pulse"][bid[pulse_pts]]]
-        a["pulse_idx"] = pulse_pts
-        a["pulse_y"] = P[pulse_pts, 1]
-        b = bid[pulse_pts]
-        a["pulse_speed"] = bld["speed"][b]
-        a["pulse_phase"] = bld["phase"][b]
-        a["pulse_top"] = bld["top"][b]
+        a["X"], a["Y"], a["Z"] = (np.ascontiguousarray(P[:, k]) for k in range(3))
+        a["PW"] = (city["PW"] * hgain(P[:, 1])).astype(F32)
+        a["PR"] = np.hypot(P[:, 0], P[:, 2]).astype(F32)
+        A, B = city["SA"], city["SB"]
+        for k, nm in enumerate("XYZ"):
+            a["A" + nm] = np.ascontiguousarray(A[:, k])
+            a["B" + nm] = np.ascontiguousarray(B[:, k])
+        a["SW0"] = (city["SW"] * hgain(A[:, 1])).astype(F32)
+        a["SW1"] = (city["SW"] * hgain(B[:, 1])).astype(F32)
+        a["SR0"] = np.hypot(A[:, 0], A[:, 2]).astype(F32)
+        a["SR1"] = np.hypot(B[:, 0], B[:, 2]).astype(F32)
+        WP = city["WP"]
+        a["WX"], a["WY"], a["WZ"] = (np.ascontiguousarray(WP[:, k]) for k in range(3))
+        nw = WP.shape[0]
+        rng = np.random.default_rng(1234)
+        a["w_fl"] = rng.random(nw) < 0.12                      # windows that switch on and off
+        a["w_period"] = rng.uniform(5.0, 16.0, nw).astype(F32)
+        a["w_phase"] = rng.uniform(0.0, 40.0, nw).astype(F32)
+        a["w_v"] = rng.uniform(0.45, 0.95, nw).astype(F32)
         a["beacons"] = city["beacons"]
-        # searchlight cone templates (fixed random offsets -> stable beams)
-        n = 2600
-        u = rng.random(n).astype(F32) ** 0.8
-        ang = rng.random(n).astype(F32) * TAU
-        rad = np.sqrt(rng.random(n)).astype(F32)
-        a["sl_u"], a["sl_ca"], a["sl_sa"], a["sl_r"] = u, np.cos(ang), np.sin(ang), rad
         a["searchlights"] = city["searchlights"]
+        a["pulses"] = city["pulses"]
         a["cars"] = cars
+        a["bld"] = city["bld"]
         return a
 
     def setup(self, f):
@@ -128,200 +143,82 @@ class Plate(Scene):
     def reset(self):
         self._load()
 
-    # ----------------------------------------------------------------- camera
+    # ------------------------------------------------------------------ camera
     def camera(self, t):
-        u = t % 45.0
-        d = _bump(u, 19.0, 41.0)
-        d = d * d * (3 - 2 * d)
-        yaw = 0.55 + TAU * (t / self.ORBIT)
-        elev = math.radians(47.0 - 27.0 * d)
-        radius = 178.0 - 62.0 * d
-        tgt = np.array([4.0 * math.sin(t * 0.05), 2.0 + 22.0 * d, 2.0], F32)
-        ce = math.cos(elev)
-        eye = tgt + radius * np.array([math.sin(yaw) * ce, math.sin(elev), math.cos(yaw) * ce], F32)
-        # slight hand-held drift
-        eye = eye + np.array([math.sin(t * 0.31) * 1.5, math.sin(t * 0.23) * 1.2, math.cos(t * 0.27) * 1.5], F32)
+        ph = TAU * (t - 15.0) / LOOP            # 0 at the first dive
+        q = 0.5 + 0.5 * math.cos(2.0 * ph)       # 1 at both dives (t = 15, 37.5)
+        d = q * q * q
+        yaw = -0.5 * math.pi + ph - 0.2 * math.sin(2.0 * ph)
+        rh = 150.0 - 58.0 * d                    # horizontal distance of the eye
+        ey = 112.0 - 50.0 * d                    # eye height
+        ty = 12.0 + 40.0 * d                     # look-at height
+        eye = np.array([math.sin(yaw) * rh, ey, math.cos(yaw) * rh], F32)
+        tgt = np.array([0.0, ty, 0.0], F32)
         return mx.Camera(eye, tgt, fov=self.FOV)
 
-    # ----------------------------------------------------------------- render
+    # ------------------------------------------------------------------ render
     def render(self, f, t):
-        self._load()
+        a = self._load()
         cam = self.camera(t)
-        fpx = cam.focal(f.h)
-        acc = self.accumulate(f, t, cam, fpx)
-        lines = 1.0 - np.exp(-acc[0] * self.GAIN_LINES)
-        speck = 1.0 - np.exp(-acc[1] * self.GAIN_SPECK)
-        f.lum[:] = lines * 0.92 + speck * 0.55
-        self._traffic(f, cam, fpx, t)
-        self._beacons(f, cam, fpx, t)
-
-    def accumulate(self, f, t, cam, fpx):
-        a = self._assets
         w, h = f.w, f.h
+        fy = cam.focal(h)
+        fx = fy / f.aspect
         R = cam.R
         ex, ey, ez = (float(v) for v in cam.eye)
+        self._cam = (R, ex, ey, ez, fx, fy, w, h)
+        bar = f.bar
+        scan = None
+        if bar is not None and bar.active and bar.strength > 0.01:
+            scan = (float(bar.x), min(bar.strength / 0.6, 1.0))
 
-        X, Y, Z = a["X"], a["Y"], a["Z"]
+        lines = np.zeros((h, w), F32)
+        light = np.zeros((h, w), F32)
+
+        # ---- structural lines
+        x0, y0, z0 = self._xf(a["AX"], a["AY"], a["AZ"])
+        x1, y1, z1 = self._xf(a["BX"], a["BY"], a["BZ"])
+        near = 3.0
+        ok = (z0 > near) | (z1 > near)
+        ok &= ~(((x0 < 0) & (x1 < 0)) | ((x0 >= w) & (x1 >= w)) | ((y0 < 0) & (y1 < 0)) | ((y0 >= h) & (y1 >= h))
+                | ((z0 <= near) | (z1 <= near)))
+        idx = np.flatnonzero(ok)
+        v0 = a["SW0"][idx] * self._mod(t, z0[idx], a["SR0"][idx], x0[idx] / w, scan)
+        v1 = a["SW1"][idx] * self._mod(t, z1[idx], a["SR1"][idx], x1[idx] / w, scan)
+        wu_lines(lines, x0[idx], y0[idx], x1[idx], y1[idx], v0, v1)
+
+        # ---- facade / roof speckle
+        px, py, pz = self._xf(a["X"], a["Y"], a["Z"])
+        ok = (pz > near) & (px >= 0) & (px < w) & (py >= 0) & (py < h)
+        idx = np.flatnonzero(ok)
+        wt = a["PW"][idx] * self._mod(t, pz[idx], a["PR"][idx], px[idx] / w, scan)
+        xi = px[idx].astype(np.int64)
+        yi = py[idx].astype(np.int64)
+        if self.FACE_MODE == "cell":
+            cols, rows = f.cols, f.rows
+            cell = (yi // f.sy) * cols + xi // f.sx
+            S = np.bincount(cell, weights=wt, minlength=rows * cols).astype(F32).reshape(rows, cols)
+            # perspective: a cell covers more world area far away -> normalise by depth^2 roughly
+            F = self.FACE_CAP * (1.0 - np.exp(-S * self.FACE_GAIN))
+            face = np.broadcast_to(F[:, None, :, None], (rows, f.sy, cols, f.sx)).reshape(h, w)
+        else:
+            acc = np.bincount(yi * w + xi, weights=wt, minlength=w * h).astype(F32).reshape(h, w)
+            face = 1.0 - np.exp(-acc * self.DOT_GAIN)
+
+        f.lum[:] = self.LINE_LEVEL * (1.0 - np.exp(-lines * self.LINE_GAIN)) + face + light
+
+    # ---------------------------------------------------------------- helpers
+    def _xf(self, X, Y, Z):
+        R, ex, ey, ez, fx, fy, w, h = self._cam
         dx = X - ex
         dy = Y - ey
         dz = Z - ez
         cz = dx * R[2, 0] + dy * R[2, 1] + dz * R[2, 2]
         cx = dx * R[0, 0] + dy * R[0, 1] + dz * R[0, 2]
         cy = dx * R[1, 0] + dy * R[1, 1] + dz * R[1, 2]
-        vis = cz > 2.0
-        inv = 1.0 / np.where(vis, cz, 1.0)
-        px = 0.5 * w + cx * inv * (fpx / f.aspect)
-        py = 0.5 * h - cy * inv * fpx
-        sel = vis & (px >= 0) & (px < w) & (py >= 0) & (py < h)
+        inv = 1.0 / np.maximum(cz, 0.5)
+        return 0.5 * w + cx * inv * fx, 0.5 * h - cy * inv * fy, cz
 
-        # ---- per-point light modulation
-        mod = np.ones(X.shape[0], dtype=F32)
-        # flickering windows
-        n_win = a["n_win"]
-        if n_win:
-            wid = np.arange(n_win)
-            slot = np.floor((t + a["win_phase"]) / a["win_period"]).astype(np.int64)
-            r = (hash2(wid, slot, 17) >> np.uint32(8)).astype(F32) * (1.0 / 16777216.0)
-            on = (r < a["win_pon"]).astype(F32)
-            mod[a["win_idx"]] = on[a["win_id"]] * 1.0 + 0.05
-        # light pulses climbing gothic towers
-        if a["pulse_idx"].size:
-            top = a["pulse_top"]
-            span = top + 40.0
-            yp = np.mod(t * a["pulse_speed"] + a["pulse_phase"] * 7.0, span) - 8.0
-            dd = (a["pulse_y"] - yp) / (1.6 + 0.02 * top)
-            mod[a["pulse_idx"]] += 3.2 * np.exp(-dd * dd)
-        # intro survey: the city condenses behind an expanding ring
-        Rr = a["R"]
-        if t < 7.0:
-            rr = 175.0 * mx.ease_out_cubic(t / 5.5)
-            front = np.exp(-((Rr - rr) / 3.0) ** 2)
-            reveal = np.clip((rr - Rr) / 18.0, 0.0, 1.0)
-            mod *= reveal * (0.35 + 0.65 * reveal)
-            mod += front * 4.0 * (1.0 - t / 7.0)
-        # periodic survey ping from the cathedral
-        tp = (t - 9.0) % 17.0
-        if t > 9.0 and tp < 4.5:
-            rr = 190.0 * (tp / 4.5)
-            fade = 1.0 - tp / 4.5
-            dd = (Rr - rr) / 2.2
-            mod += 2.2 * fade * np.exp(-dd * dd)
-        # LiDAR wall tied to the copier's scan bar
-        bar = f.bar
-        if bar is not None and bar.active and bar.strength > 0.01:
-            right = cam.right
-            nx, nz = float(right[0]), float(right[2])
-            nn = math.hypot(nx, nz) or 1.0
-            nx, nz = nx / nn, nz / nn
-            s = X * nx + Z * nz
-            sp = -150.0 + 300.0 * (bar.x + 0.12) / 1.24
-            dd = s - sp
-            wall = np.exp(-(dd / 2.4) ** 2) * 5.0
-            glow = np.where(dd < 0, np.exp(dd / 22.0), 0.0) * 1.4
-            mod = mod * (1.0 + glow * bar.strength) + wall * bar.strength
-        # ---- soft occlusion: per-cell depth buffer from the points themselves
-        z = cz[sel]
-        pxs = px[sel].astype(np.int64)
-        pys = py[sel].astype(np.int64)
-        cols, rows = f.cols, f.rows
-        cell = (pys // f.sy) * cols + (pxs // f.sx)
-        zb = np.full(rows * cols, np.inf, dtype=F32)
-        np.minimum.at(zb, cell, z)
-        zb = zb.reshape(rows, cols)
-        zp = np.pad(zb, 1, mode="constant", constant_values=np.inf)
-        ero = zb.copy()
-        for oy in (0, 1, 2):
-            for ox in (0, 1, 2):
-                np.minimum(ero, zp[oy:oy + rows, ox:ox + cols], out=ero)
-        self._zcell = ero  # reused for traffic / beacons occlusion
-        occ = z > ero.reshape(-1)[cell] * 1.012 + 2.5
-        ghost = np.where(occ, self.GHOST, 1.0).astype(F32)
-        norm = (fpx / 177.0) ** 2 * 1.0
-        fog = np.exp(-np.maximum(z - 130.0, 0.0) / 190.0) * (150.0 / np.maximum(z, 40.0)) ** 0.55
-        wgt = a["W"][sel] * mod[sel] * fog * norm * ghost
-        idx = pys * w + pxs + a["layer"][sel] * (w * h)
-        acc = np.bincount(idx, weights=wgt, minlength=2 * w * h).astype(F32).reshape(2, h, w)
-        self._searchlights(acc[1], cam, fpx, f, t, w, h)
-        return acc
-
-    # --------------------------------------------------------------- lights
-    def _project(self, cam, P, fpx, f):
-        C = (np.asarray(P, F32) - cam.eye) @ cam.R.T
-        z = C[:, 2]
-        ok = z > 2.0
-        zi = 1.0 / np.where(ok, z, 1.0)
-        x = 0.5 * f.w + C[:, 0] * zi * (fpx / f.aspect)
-        y = 0.5 * f.h - C[:, 1] * zi * fpx
-        return x, y, z, ok
-
-    def _traffic(self, f, cam, fpx, t):
-        c = self._assets["cars"]
-        L = c["L"]
-        s = np.mod(c["s0"] + c["v"] * t, L)
-        trail = np.minimum(c["v"] * 0.55, s)
-        hx = c["ox"] + c["dx"] * s
-        hz = c["oz"] + c["dz"] * s
-        tx = hx - c["dx"] * trail
-        tz = hz - c["dz"] * trail
-        # fade at the ends of the lane and under the cathedral plaza
-        edge = np.clip(np.minimum(s, L - s) / 14.0, 0.0, 1.0)
-        plaza = (np.abs(hx) < 32.0) & (np.abs(hz) < 15.5)
-        alpha = (edge * (~plaza)).astype(F32) * c["bright"]
-        n = hx.size
-        H = np.stack([hx, np.full(n, 0.35), hz], 1)
-        T = np.stack([tx, np.full(n, 0.35), tz], 1)
-        x0, y0, z0, ok0 = self._project(cam, H, fpx, f)
-        x1, y1, z1, ok1 = self._project(cam, T, fpx, f)
-        fog = np.exp(-np.maximum(z0 - 130.0, 0.0) / 230.0)
-        v = alpha * fog
-        ok = ok0 & ok1 & (v > 0.02)
-        if not np.any(ok):
-            return
-        rs.lines(f.lum, x0[ok], y0[ok], x1[ok], y1[ok], v[ok] * 1.1, v1=v[ok] * 0.08, mode="max")
-        rs.splat_aa(f.lum, x0[ok], y0[ok], v[ok] * 1.3, mode="add")
-
-    def _beacons(self, f, cam, fpx, t):
-        b = self._assets["beacons"]
-        if b.size == 0:
-            return
-        x, y, z, ok = self._project(cam, b[:, :3], fpx, f)
-        period, phase, size = b[:, 3], b[:, 4], b[:, 5]
-        ph = np.mod(t / period + phase, 1.0)
-        flash = np.where(ph < 0.16, 1.0, 0.0) + np.exp(-ph * 9.0) * 0.4
-        fog = np.exp(-np.maximum(z - 160.0, 0.0) / 260.0)
-        for i in np.flatnonzero(ok):
-            v = float(flash[i] * fog[i])
-            if v < 0.02:
-                rs.splat(f.lum, [x[i]], [y[i]], 0.35 * float(fog[i]), mode="max")
-                continue
-            rs.glow(f.lum, float(x[i]), float(y[i]), 1.1 * float(size[i]) * (fpx / 177.0) ** 0.5, v * 0.9,
-                    aspect=f.aspect)
-            rs.splat_aa(f.lum, [x[i]], [y[i]], v * 1.5, mode="add")
-
-    def _searchlights(self, acc, cam, fpx, f, t, w, h):
-        a = self._assets
-        src = a["searchlights"]
-        if src.size == 0:
-            return
-        u, ca, sa, rad = a["sl_u"], a["sl_ca"], a["sl_sa"], a["sl_r"]
-        length = 230.0
-        for k, p0 in enumerate(src):
-            az = 0.9 * math.sin(t * 0.21 + k * 2.4) + (0.5 if k == 0 else -0.5) + math.pi * k
-            el = math.radians(62.0 + 14.0 * math.sin(t * 0.17 + k * 1.3))
-            d = np.array([math.cos(el) * math.cos(az), math.sin(el), math.cos(el) * math.sin(az)], F32)
-            e1 = np.cross(d, np.array([0, 1, 0], F32))
-            e1 /= max(float(np.linalg.norm(e1)), 1e-6)
-            e2 = np.cross(d, e1)
-            spread = 0.035
-            along = u * length
-            r = rad * along * spread
-            P = (p0[None, :] + along[:, None] * d[None, :] + (r * ca)[:, None] * e1[None, :]
-                 + (r * sa)[:, None] * e2[None, :])
-            x, y, z, ok = self._project(cam, P, fpx, f)
-            ok &= (x >= 0) & (x < w) & (y >= 0) & (y < h)
-            if not np.any(ok):
-                continue
-            flick = 0.88 + 0.12 * math.sin(t * 7.3 + k * 2.1) * math.sin(t * 3.1 + k)
-            wt = (1.0 - u[ok]) ** 1.6 * 0.006 * flick * (fpx / 177.0) ** 2 * (150.0 / np.maximum(z[ok], 40.0))
-            idx = y[ok].astype(np.int64) * w + x[ok].astype(np.int64)
-            acc += np.bincount(idx, weights=wt, minlength=w * h).astype(F32).reshape(h, w)
+    def _mod(self, t, z, r, u, scan):
+        """Per-element light: depth fog, near fade, survey rings, scan sheet."""
+        m = np.exp(-np.maximum(z - self.FOG_Z0, 0.0) / self.FOG_ZF) * _smooth(8.0, 30.0, z)
+        return m.astype(F32)
