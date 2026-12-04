@@ -98,7 +98,7 @@ ANNULUS_R = 0.34                                 # muscle origins ring around th
 # ============================================================================
 # meridional section profile  P(s, z)   (rotationally symmetric part only)
 # ============================================================================
-PROF_DS = 0.003
+PROF_DS = 0.0045
 PROF_S1 = 1.03
 PROF_Z0, PROF_Z1 = -1.03, APEX + 0.03
 

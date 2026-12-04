@@ -26,10 +26,12 @@ Storyboard (40 s loop; the plate develops out of black only on the first pass)
 The whole loop is exactly one revolution of the turntable (0 -> -360 deg).
 
 Scan bar (the copier's light)
-    When the bar reaches the eye the pupil first *glows* (fundus reflex, as in
-    flash photography), then snaps shut (pupillary light reflex, ~70 ms
-    attack) and re-dilates over ~3 s.  While staring, the eye follows the
-    lamp across the page (smooth pursuit) and the iris lights up.
+    The retina sees the lamp at once: the still-wide pupil *glows* (fundus
+    reflex, as in flash photography).  ~0.2 s later the sphincter answers
+    (two cascaded lags: latency, then a ~90 ms attack), the pupil snaps from
+    ~0.21 to ~0.09 globe radii, the glow dies with it, and it re-dilates over
+    ~3 s.  While staring, the eye glances at the lamp as it appears and
+    follows it across the page (pursuit); the iris flares under it.
 
 Technique
 ---------
@@ -39,21 +41,34 @@ Technique
   valid candidate wins; the removed wedge is the intersection of two
   half-spaces, so validity is a pair of dot products.
 * Cornea: Fresnel blend of (a) refraction (n = 1.376) onto a shallow conical
-  iris -- texture in polar coordinates stretched by the live pupil, lit by
-  the corneal caustic on the side away from the lamp -- and (b) reflection
-  of an environment holding a two-light lancet window with an oculus (the
-  gothic catchlight) and a faint candle.
+  iris -- texture in polar coordinates stretched by the live pupil (radial
+  trabeculae, zig-zag collarette, crypts of Fuchs, contraction furrows,
+  beaded pupillary ruff, dark limbal ring), lit by the corneal caustic on
+  the side away from the lamp -- and (b) reflection of an environment
+  holding a two-light lancet window with transom and oculus (the gothic
+  catchlight) and a faint candle.  The iris is deliberately pale and
+  luminous -- a rose window rhyme -- so it outshines the hatched sclera.
+* Tone is set for the glyph mapper: the lit sclera sits in the hatch
+  mid-range (x X #), only speculars and the window reach '@', the rim light
+  draws the shadow-side limb.
 * Cut faces sample a baked rotationally-symmetric meridional section
   (``_oculus_anatomy.build_profile``).  The iris band (depends on the pupil)
   and the optic nerve / disc / lamina cribrosa (off-axis) are evaluated
-  analytically on top; a one-pixel bright cut edge outlines the section.
+  analytically on top; a one-pixel bright cut edge outlines the section and
+  the gel is *section-lined* (sparse diagonal hatch, opposite diagonals on
+  the two faces) so the cut reads as a surface, not a hole.
 * Sclera: equirectangular albedo with conjunctival vessels, anterior
   ciliary arteries off the tendons, long posterior ciliaries, vortex veins.
 * Recti: point clouds (dome bands following the great circle to the tangent
   point, then elliptic bellies toward the annulus of Zinn) z-splatted
   against the analytic depth buffer and clipped by the wedge.
 * Callouts: anchors are tested for facing + occlusion against the final
-  depth buffer, faded by visibility, stacked per margin without overlaps.
+  depth buffer, faded by visibility, and stacked per margin by isotonic
+  regression (pool-adjacent-violators): each label sits as close to its
+  anchor's row as the spacing allows, so leaders stay short and labels
+  glide instead of jumping.  Count capped by terminal height.
+* Assets (section profile, sclera and iris maps, nerve cap, muscle clouds)
+  are baked once per seed at class level (~0.3 s); muscles per pixel scale.
 * The specimen is drawn in right-eye object space and mirrored to a left
   eye, so the upper-left key light falls into the opened quadrant.
 """
@@ -548,10 +563,13 @@ class Plate(Scene):
         # ------------------------------------- candidate pixels (globe + nerve)
         lum = f.lum
         zb = self.zbuf
+        ext = (float(w), 0.0)                                             # drawn x extent (px)
         zb.fill(np.inf)
         fpx = self.fpx
         dist = float(np.linalg.norm(cam.eye - c))
-        rg = fpx * k * 1.2 / math.sqrt(max(dist * dist - (1.2 * k) ** 2, 1.0)) + 2.0
+        sin_ax = math.sqrt(max(1.0 - float(M[2, 2]) ** 2, 0.0))       # optical axis vs. view
+        r_sil = max(1.0, A.ZC * sin_ax + A.RC) + 0.02
+        rg = fpx * k * r_sil / math.sqrt(max(dist * dist - (r_sil * k) ** 2, 1.0)) + 2.0
         ends = np.stack([c + k * (M @ A.NE), c + k * (M @ A.N_END)])
         ex_, ey_, ez_, _ = cam.project(ends, w, h, asp)
         rn = fpx * k * (A.RN + 0.02) / max(float(ez_.min()) - 0.3, 1.0) + 2.0
@@ -587,13 +605,18 @@ class Plate(Scene):
                           edge=1.25 / (self.r_px * k), hatch_f=self.r_px * k / 5.0)
                 ih = idx[hit]
                 lum.reshape(-1)[ih] = self._shade(o, d[hit], tb[hit], mat[hit], st)
+                xh = ih % w
+                ext = (min(ext[0], float(xh.min())), max(ext[1], float(xh.max())))
                 zb.reshape(-1)[ih] = k * tb[hit] * self.cosf[ih]
 
         # ---------------------------------------- recti (depth-tested points)
         mus = self.mus
         P = mus["points"]
         o_cam = (M.T @ (cam.eye - c) / k).astype(F32)
-        sel = ((o_cam[None, :] - P) * mus["normals"]).sum(1) > 0.0
+        pn = mus.get("pn")
+        if pn is None:
+            pn = mus["pn"] = (P * mus["normals"]).sum(1)
+        sel = (mus["normals"] @ o_cam) > pn
         if alpha > 0.25:
             n0, n1, _, _ = self._wedge(alpha)
             sel &= ((P[:, 0] * n0[0] + P[:, 1] * n0[1]) < 0) | ((P[:, 0] * n1[0] + P[:, 1] * n1[1]) < 0)
@@ -609,12 +632,16 @@ class Plate(Scene):
             val = mus["albedo"][sel] * (0.05 + 0.95 * lam) + rim + spec
             x, y, z, vis = cam.project(Pw_s, w, h, asp)
             rs.zsplat(x[vis], y[vis], z[vis], val[vis], w, h, size=2, zbuf=zb, img=lum)
+            if vis.any():
+                xv = x[vis]
+                ext = (min(ext[0], float(xv.min())), max(ext[1], float(xv.max())))
 
         # ------------------------------------------- development from black
         if dev < 1.0:
             thr = (1.0 - dev) * 1.15
             np.maximum(lum - thr, 0.0, out=lum)
             lum *= (0.35 + 0.65 * dev) / max(1.0 - min(thr, 0.85), 0.15)
+        self._ext = ext
         self._labels(f, t, M, c, k, alpha, dev)
 
     # -------------------------------------------------------------- labels
@@ -691,10 +718,9 @@ class Plate(Scene):
             if z > zmin + 0.10 * k:
                 continue
             items.append((lab, x / f.sx, y / f.sy, wt, pri))
-        lit_cols = np.flatnonzero(self.zbuf.min(axis=0) < np.inf)
-        if lit_cols.size:
-            left_edge = int(lit_cols[0] / f.sx) - 3
-            right_edge = int(lit_cols[-1] / f.sx) + 3
+        if self._ext[1] > self._ext[0]:
+            left_edge = int(self._ext[0] / f.sx) - 3
+            right_edge = int(self._ext[1] / f.sx) + 3
         else:
             left_edge = right_edge = f.cols // 2
         ccol = 0.5 * (left_edge + right_edge)
@@ -705,7 +731,7 @@ class Plate(Scene):
         sides = {"left": [], "right": []}
         for it in items:
             sides["left" if it[1] < ccol else "right"].append(it)
-        cap_n = min(maxn, 7 if rows < 60 else 9)
+        cap_n = min(maxn, 4 if rows < 30 else (7 if rows < 60 else 9))
         for side, lst in sides.items():
             lst.sort(key=lambda it: (-it[4], it[2]))
             lst = lst[:cap_n]
