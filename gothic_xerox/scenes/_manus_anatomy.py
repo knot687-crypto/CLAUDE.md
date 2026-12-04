@@ -211,9 +211,16 @@ class Field:
     def __call__(self, p):
         p = np.asarray(p, dtype=F32)
         d = np.full(p.shape[0], BIG, dtype=F32)
+        px, py, pz = p[:, 0], p[:, 1], p[:, 2]
         for pr in self.prims:
             m = self.margin + pr.k
-            sel = np.flatnonzero(((p >= pr.lo - m) & (p <= pr.hi + m)).all(1))
+            lo, hi = pr.lo - m, pr.hi + m
+            # cheap separable bbox cull: x first (most selective), then y/z on the survivors
+            sel = np.flatnonzero((px >= lo[0]) & (px <= hi[0]))
+            if sel.size == 0:
+                continue
+            qy, qz = py[sel], pz[sel]
+            sel = sel[(qy >= lo[1]) & (qy <= hi[1]) & (qz >= lo[2]) & (qz <= hi[2])]
             if sel.size == 0:
                 continue
             q = p[sel]
