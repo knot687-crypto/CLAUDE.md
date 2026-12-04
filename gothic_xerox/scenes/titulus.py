@@ -9,9 +9,9 @@ Storyboard (one loop = 21 s; autoplay leaves at 17.5 s while the copy decays)
             flash overexposed before settling; overlay text types itself in
             column by column as the lamp passes.
  4.1 - 13   The copy lives.  Ornaments flicker like gilding in candle light
-            (each crocket / finial / rule has its own flicker), the title
-            breathes, a paper-feed slip jolts the page at 7.7 s and leaves a
-            faint misregistered ghost, a toner-starved band drifts across at
+            (each crocket / finial / rule has its own flicker) while the
+            title holds steady; a paper-feed slip jolts the page at 7.7 s and
+            leaves a faint misregistered ghost that thickens with decay, a toner-starved band drifts across at
             11 s.  Generation loss creeps in (grain, dropout, bleed, contrast,
             text wear rise via ``frame.fx``).
  13 - 17    Nth generation: posterised toner, heavier ghost, worn letters.
@@ -25,11 +25,31 @@ grained and flickers like everything else): twin buttress shafts crowned by
 crocketed pinnacles, a top rule carrying an ogee *accolade* with crockets
 and a fleuron finial, a bottom rule, and a divider with a quatrefoil.  Inside:
 the blackletter title (UnifrakturCook outlines rasterised by
-``_blackletter``), a soft engraved drop shadow, the letter-spaced subtitle,
+``_blackletter``), the letter-spaced subtitle,
 "INDEX TABULARUM" and a two-column table of the plates (overlay text, so it
 stays crisp), a key hint, and marginalia (TAB. 0 / copy number / FRONTISPICIUM
 / ANNO MMXXVI).  Everything adapts from 80x24 to 260x80: the gable, pinnacles
-and the glossed two-column index drop out progressively as space shrinks.
+and the glossed two-column index drop out progressively as space shrinks;
+when one line would give an x-height of 4 rows or less (80x24) the frame is
+stripped and the title is set in two staggered lines, Gothic / Xerox.
+
+Title legibility (the centrepiece must read at a glance)
+---------------------------------------------------------
+* Size: the em is chosen so the x-height is a whole number of cell rows (8
+  at 160x48, 11 at 220x64, 5 at 100x30 and in the stacked 80x24 layout),
+  the largest that fits the width, condensed by at most 8 %.  The baseline
+  sits on a row boundary, so the baseline and x-height are both snapped.
+* Grid hinting (``_blackletter``): stems are found in the outlines, widened
+  or narrowed to whole cells and snapped to the cell columns by one
+  monotone x-warp, so they map to clean full columns, not ']@@@['.
+* Flat overexposed face (FACE = 1.3): the mapper's flat-cell ramp holds a
+  steady '@' (its top levels flicker between '%&@' below ~0.95), with no
+  sheen or texture inside the strokes.
+* Keyline: a separable box blur of the coverage x 9 knocks everything out
+  to pure black about one cell round the letters, so counters and the
+  gaps between letters stay dark (ornaments, ghost, toner band included).
+* GLYPH_SET = the engine symbol set minus '<' '>' '~'.  Without brackets,
+  edges come out as clean '|' '(' ')' '/' '\\' '_' and quotes.
 
 The copier's own periodic scans are disabled here (this plate owns its
 lamp); a forced engine bar (``--scan`` or a manual scan) still makes the
@@ -74,8 +94,22 @@ PLATES = [
     ("corvus", "X", "CORVUS", "the ravens"),
 ]
 
-# symbols only: blackletter strokes read cleaner without letters at the edges
-GLYPHS = " .,:;'`\"^~-_=+<>!|/\\()[]{}#%@"
+# Engine symbol set minus '<' '>' '~' (they win by a hair on thin horizontals and
+# read as noise).  No brackets: a half-covered cell at a stem edge would become
+# ']' / '[' and the stems would read as ']@@@['.
+GLYPHS = " .,:;'`\"^-_=+*!|/\\()#%&@"
+
+FACE = 1.3            # title face light: overexposed -> the flat-cell ramp holds a steady '@'
+KEY_GAIN = 9.0        # keyline: blurred coverage x gain -> ~1 cell of pure black round letters
+COND_MAX = 1.08       # max horizontal condensation to win one more x-height row
+
+
+def _ink_extent(text):
+    """(above, below) baseline ink extents of ``text`` in font units."""
+    F = bl.font()
+    ys = [c[0][:, 1] for ch in text if ch in F.glyphs for c in F.glyphs[ch][1] if len(c[0])]
+    y = np.concatenate(ys)
+    return float(y.max()), float(-y.min())
 
 
 def _single_width(s):
@@ -159,18 +193,19 @@ class Plate(Scene):
         self.el_seed = rng.integers(0, 10000, n_el)
         self.el_rate = (2.0 + rng.random(n_el) * 5.0).astype(F32)
         self.el_depth = (0.12 + rng.random(n_el) * 0.22).astype(F32)
-        # title + shadow
+        # title: grid-hinted outline (stems on whole cell columns, baseline and
+        # x-height on cell-row boundaries), drawn as a flat overexposed face
+        # inside a black keyline that keeps counters and letter gaps dark
         self.title = np.zeros((H, W), F32)
-        if L["title_size"] > 0:
-            bl.draw(self.title, TITLE_TEXT, L["title_x"], L["title_y"], L["title_size"], aspect=A,
-                    align="center", valign="baseline")
-        sh = rs.shift(self.title, max(1, int(round(L["title_size"] * 0.045 / A))), max(1, int(round(L["title_size"] * 0.045))))
-        sh = rs.blur(sh, max(0.8, L["title_size"] * 0.02))
-        self.shadow = (np.clip(sh - self.title * 1.5, 0.0, 1.0) * 0.30).astype(F32)
-        # gentle top-lit sheen on the strokes (engraved metal, not flat paint)
-        span = max(L["title_bottom"] - L["title_top"], 1.0)
-        v = np.clip((self.ys - L["title_top"]) / span, 0.0, 1.0)
-        self.sheen = (1.04 - 0.16 * v).astype(F32)
+        for (txt, x, y, cond) in L["title_lines"]:
+            bl.draw(self.title, txt, x, y, L["title_size"], aspect=A * cond, align="center", valign="baseline",
+                    hint=(f.sx, f.sy), embolden=L["embolden"])
+        k = rs.box_blur(self.title, max(3, int(round(1.25 * f.sy))), axis=0)
+        k = rs.box_blur(k, max(2, int(round(1.5 * f.sx))), axis=1)
+        self.key = np.minimum(k * KEY_GAIN, 1.0).astype(F32)
+        self.face = (self.title * FACE).astype(F32)
+        # misregistered ghost left by the paper-feed slip (2 cells right, half a row down)
+        self.ghost = rs.shift(self.title, 2 * f.sx, f.sy // 2).astype(F32)
         # overlay text items: (row, col, text, ink, align, group)
         self.items = self._text_items(L)
         # per-character develop thresholds (stable hash)
@@ -213,35 +248,53 @@ class Plate(Scene):
         inner_top = L["ft"] + 1
         inner_bot = L["fb"] - 1
         title_rows = inner_bot - inner_top + 1 - below
-        inner_w_px = (L["fr"] - L["fl"] - 1 - (6 if big else 3) * 2) * f.sx
+        # room between the inner shafts, one clear column each side
+        shaft_gap = (2 if big else 1) if (big or mid) else 0
+        avail_px = (L["fr"] - L["fl"] - 1 - 2 * (shaft_gap + 1)) * f.sx
+        # em size from a whole number of x-height rows: the biggest that fits
+        # (width may be condensed up to COND_MAX), so the baseline and the
+        # x-height both sit on cell-row boundaries
         F = bl.font()
-        ink_h = (F.ink_top - F.ink_bottom) / F.upm  # em-relative ink height
-        size_h = max(title_rows, 3) * f.sy / (ink_h * 1.02)
-        size = bl.fit_size(TITLE_TEXT, inner_w_px, 1e9, aspect=A)
-        size = float(min(size, size_h))
-        size = max(size, 10.0)
+        up_u, dn_u = _ink_extent(TITLE_TEXT)
+        pick = None
+        for k in range(2, 64):
+            size = bl.xheight_size(k, f.sy)
+            sc = size / F.upm
+            asc = int(math.ceil(up_u * sc / f.sy - 0.15))
+            desc = int(math.ceil(dn_u * sc / f.sy - 0.15))
+            adv = bl.measure(TITLE_TEXT, size, A)[0]
+            if pick is not None and (adv > avail_px * COND_MAX or asc + desc > title_rows):
+                break
+            pick = (k, size, asc, desc, adv)
+        k, size, asc, desc, adv = pick
+        L["xh_rows"] = k
         L["title_size"] = size
+        L["cond"] = max(1.0, adv / max(avail_px, 1.0))
+        L["embolden"] = 0.0   # outline offset (px); >0 clogs the counters even at small sizes
+        # vertical slack: some above the title, some opening the gaps below it
+        slack = max(0, title_rows - asc - desc)
+        n_gap = 3 if L["toc"] == "table" else 2
+        e = min(2, slack // 5)
+        row_b = inner_top + max(0, (slack - n_gap * e + 1) // 2) + asc  # baseline = top edge of this row
         sc = size / F.upm
-        title_px_h = (F.ink_top - F.ink_bottom) * sc
-        top_px = inner_top * f.sy + max(0.0, (title_rows * f.sy - title_px_h) * 0.5) + 1.0
-        L["title_y"] = top_px + F.ink_top * sc          # baseline
+        L["title_y"] = float(row_b * f.sy)
         L["title_x"] = W * 0.5
-        L["title_top"] = top_px
-        L["title_bottom"] = top_px + title_px_h
-        adv, _, _ = bl.measure(TITLE_TEXT, size, A)
-        L["title_w_px"] = adv
-        r = int(math.ceil(L["title_bottom"] / f.sy))
-        L["sub_row"] = r + 1
+        L["title_top"] = row_b * f.sy - up_u * sc
+        L["title_bottom"] = row_b * f.sy + dn_u * sc
+        L["title_w_px"] = adv / L["cond"]
+        L["title_lines"] = [(TITLE_TEXT, W * 0.5, L["title_y"], L["cond"])]
+        L["frame"] = True
+        L["sub_row"] = row_b + desc + 1 + e
         if L["toc"] == "table":
-            L["div_row"] = L["sub_row"] + 2
+            L["div_row"] = L["sub_row"] + 2 + e
             L["hdr_row"] = L["div_row"] + 2
             L["toc_row"] = L["hdr_row"] + 1
-            L["hint_row"] = L["toc_row"] + toc_rows + 1
+            L["hint_row"] = L["toc_row"] + toc_rows + 1 + e
         elif L["toc"] == "lines":
             L["div_row"] = L["sub_row"] + 1
             L["hdr_row"] = None
             L["toc_row"] = L["div_row"] + 1
-            L["hint_row"] = L["toc_row"] + toc_rows if R >= 26 else None
+            L["hint_row"] = L["toc_row"] + toc_rows + e if R >= 26 else None
         else:
             L["div_row"] = None
             L["hdr_row"] = None
@@ -250,7 +303,48 @@ class Plate(Scene):
         # keep the hint off the bottom rule
         if L["hint_row"] is not None and L["hint_row"] >= L["fb"]:
             L["hint_row"] = None
+        if k <= 4:  # one line would be too small to read: try two
+            self._layout_stacked(f, L)
         return L
+
+    def _layout_stacked(self, f, L):
+        """Small terminals: 'Gothic' over 'Xerox', staggered, with the frame
+        stripped, when that buys a bigger x-height than the one-line title."""
+        C, R, W = f.cols, f.rows, f.w
+        F = bl.font()
+        w1, w2 = TITLE_TEXT.split(" ")
+        (u1, d1), (u2, d2) = _ink_extent(w1), _ink_extent(w2)
+        n_toc = 2 if self.entries else 0
+        avail_rows = R - 2 - (2 + n_toc)          # rows 1..R-2 minus gap, subtitle, index
+        avail_px = (C - 4) * f.sx
+        pick = None
+        for k in range(L["xh_rows"] + 1, 64):
+            size = bl.xheight_size(k, f.sy)
+            sc = size / F.upm
+            a1, e1, a2, e2 = (int(math.ceil(v * sc / f.sy - 0.15)) for v in (u1, d1, u2, d2))
+            wide = max(bl.measure(w, size, f.aspect)[0] for w in (w1, w2))
+            # line 2's cap starts under line 1's descenders: rows never shared
+            if a1 + e1 + a2 + e2 > avail_rows or wide > avail_px:
+                break
+            pick = (k, size, a1, e1, a2, e2, wide)
+        if pick is None:
+            return
+        k, size, a1, e1, a2, e2, wide = pick
+        top = 1 + (avail_rows - (a1 + e1 + a2 + e2)) // 2
+        b1 = top + a1
+        b2 = b1 + e1 + a2
+        stagger = min(6.0 * f.sx, (avail_px - wide) * 0.5)
+        sc = size / F.upm
+        L.update(xh_rows=k, title_size=size, cond=1.0, frame=False, gable=0, ft=0, fb=R - 1,
+                 title_y=float(b2 * f.sy), title_top=b1 * f.sy - u1 * sc, title_bottom=b2 * f.sy + d2 * sc,
+                 title_w_px=wide, toc="lines" if n_toc else "none", toc_rows=n_toc,
+                 div_row=None, hdr_row=None)
+        L["title_lines"] = [(w1, W * 0.5 - stagger, float(b1 * f.sy), 1.0),
+                            (w2, W * 0.5 + stagger, float(b2 * f.sy), 1.0)]
+        L["sub_row"] = b2 + e2 + 1
+        L["toc_row"] = L["sub_row"] + 1 if n_toc else None
+        nxt = L["sub_row"] + 1 + n_toc
+        L["hint_row"] = nxt if nxt <= R - 2 else None
 
     # ------------------------------------------------------------ ornaments
     def _new_el(self):
@@ -288,21 +382,22 @@ class Plate(Scene):
         xr = L["fr"] * sx + sx * 0.5
         yt = L["ft"] * sy + sy * 0.5          # top rule
         yb = L["fb"] * sy + sy * 0.5          # bottom rule
-        rule = self._new_el()
-        # double rules: two hairlines 2 px apart inside one text row -> '='
-        for dy in (-1.0, 1.0):
-            self._stroke([(xl, yt + dy), (xr, yt + dy)], 0.95, rule)
-            self._stroke([(xl, yb + dy), (xr, yb + dy)], 0.95, rule)
-        shaft = self._new_el()
         gap = 2.0 * sx if L["big"] else 1.0 * sx
-        for x in (xl, xr):
-            self._stroke([(x, yt), (x, yb)], 0.95, shaft)
-        if L["big"] or L["mid"]:
-            for x in (xl + gap, xr - gap):
-                self._stroke([(x, yt + 1), (x, yb - 1)], 0.7, shaft)
-        # corner bosses on the bottom rule
-        for x in (xl, xr):
-            self._disc(x, yb, 1.6, 1.0)
+        if L["frame"]:  # stripped on small terminals (stacked title)
+            rule = self._new_el()
+            # double rules: two hairlines 2 px apart inside one text row -> '='
+            for dy in (-1.0, 1.0):
+                self._stroke([(xl, yt + dy), (xr, yt + dy)], 0.95, rule)
+                self._stroke([(xl, yb + dy), (xr, yb + dy)], 0.95, rule)
+            shaft = self._new_el()
+            for x in (xl, xr):
+                self._stroke([(x, yt), (x, yb)], 0.95, shaft)
+            if L["big"] or L["mid"]:
+                for x in (xl + gap, xr - gap):
+                    self._stroke([(x, yt + 1), (x, yb - 1)], 0.7, shaft)
+            # corner bosses on the bottom rule
+            for x in (xl, xr):
+                self._disc(x, yb, 1.6, 1.0)
         # ---------------------------------------------------- pinnacles
         g = L["gable"]
         if g >= 3:
@@ -483,23 +578,21 @@ class Plate(Scene):
             lightc = bar.light_at(self.u_col).astype(F32)
             orn_light = orn_light * (1.0 + 0.8 * lightc[None, :])
         # ------------------------------------------------ title
-        breath = 0.94 + 0.06 * float(value1(tl * 0.7, seed=9))
-        title = self.title * self.sheen * breath
-        # paper-feed slip at 7.7 s: page jolts 2 px, leaves a misregistered ghost
+        # flat overexposed face (steady '@') inside a pure-black keyline.
+        # Paper-feed slip at 7.7 s: the page jolts one cell, then a faint
+        # misregistered ghost lingers and thickens as the copy decays.
         jolt = 7.7 <= tl < 7.86
-        ghost_amt = 0.0
-        if tl >= 7.7:
-            ghost_amt = 0.10 + 0.20 * decay
+        face, key = self.face, self.key
         lum = f.lum
         if jolt:
-            title = rs.shift(title, 2, 1)
-            orn_light = rs.shift(orn_light, 2, 1)
+            face = rs.shift(face, f.sx, 1)
+            key = rs.shift(key, f.sx, 1)
+            orn_light = rs.shift(orn_light, f.sx, 1)
         np.maximum(lum, orn_light, out=lum)
-        np.maximum(lum, self.shadow * breath, out=lum)
-        if ghost_amt > 0:
-            gh = rs.shift(self.title, 3, 0) * ghost_amt
-            np.maximum(lum, gh, out=lum)
-        np.maximum(lum, title, out=lum)
+        lum *= 1.0 - key
+        if tl >= 7.7:
+            np.maximum(lum, self.ghost * (0.05 + 0.25 * decay * decay), out=lum)
+        np.maximum(lum, face, out=lum)
         # toner-starved band drifting across the page (11 - 12.6 s)
         if 11.0 <= tl < 12.6:
             p = (tl - 11.0) / 1.6
@@ -527,7 +620,7 @@ class Plate(Scene):
         # ------------------------------------------------ generation loss
         f.fx["grain"] = 0.04 + 0.05 * decay
         f.fx["dropout"] = 0.010 + 0.05 * decay * decay
-        f.fx["bleed"] = 0.45 * decay
+        f.fx["bleed"] = 0.35 * decay
         f.fx["contrast"] = 1.18 + 0.45 * decay
         f.fx["specks"] = 0.0035 + 0.006 * decay
         f.fx["text_wear"] = 0.006 + 0.05 * decay * decay
