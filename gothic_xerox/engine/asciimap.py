@@ -22,9 +22,13 @@ from .glyphdata import COVERAGE, COVERAGE_FINE
 
 F32 = np.float32
 
-# Glyphs used for shape matching.  Letters with strong silhouettes are kept,
-# a few that read as "text noise" at small sizes are left out.
-SHAPE_GLYPHS = (
+# Glyphs used for shape matching: symbols only.  Letters were measurably
+# better fits per cell but made plates read as garbled text; with symbols the
+# structure reads as engraving (strokes, hatching, brackets of light).
+SHAPE_GLYPHS = " .,:;'`\"^~-_=+*!|/\\()<>#%&@"
+
+# Wider set (symbols + structural letters) a plate may opt into via GLYPH_SET.
+SHAPE_GLYPHS_FULL = (
     " .,:;'`\"^~-_=+*<>!?|/\\()[]{}#%&@$"
     "ilIjJtfrcvxzunoaesmwYTVLCOQ0UXAHMWNB8bdpqgkhy7Z"
 )

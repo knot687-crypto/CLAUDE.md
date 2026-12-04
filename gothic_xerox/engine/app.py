@@ -249,6 +249,10 @@ def run(args):
             show.autoplay = False
     elif args.auto is None:
         show.autoplay = True
+    import warnings
+
+    warnings.simplefilter("ignore")  # stderr output would scribble over the alternate screen
+    np.seterr(all="ignore")
     try:
         show.run()
     except KeyboardInterrupt:

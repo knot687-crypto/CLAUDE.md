@@ -17,6 +17,11 @@ def _u32(a):
 
 def hash2(ix, iy, seed=0):
     """uint32 hash of integer lattice coordinates."""
+    with np.errstate(over="ignore"):
+        return _hash2(ix, iy, seed)
+
+
+def _hash2(ix, iy, seed):
     h = _u32(ix) * _U(0x8DA6B343) ^ _u32(iy) * _U(0xD8163841) ^ _U((seed * 0x9E3779B1) & 0xFFFFFFFF)
     h ^= h >> _U(15)
     h *= _U(0x2C1B3C6D)
@@ -27,6 +32,11 @@ def hash2(ix, iy, seed=0):
 
 
 def hash3(ix, iy, iz, seed=0):
+    with np.errstate(over="ignore"):
+        return _hash3(ix, iy, iz, seed)
+
+
+def _hash3(ix, iy, iz, seed):
     h = (
         _u32(ix) * _U(0x8DA6B343)
         ^ _u32(iy) * _U(0xD8163841)
