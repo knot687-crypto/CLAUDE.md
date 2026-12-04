@@ -264,8 +264,8 @@ class Plate(Scene):
         Hk = mx.normalize(Lk[None, :] + V)
         W0, Wu, Wr = win_axes
 
-        def rim_of(n, strength):
-            nv = np.clip((n * V).sum(1), 0, 1)
+        def rim_of(n, strength, m):
+            nv = np.clip((n * V[m]).sum(1), 0, 1)
             return strength * (1 - nv) ** 3 * np.clip(n @ Lr + 0.35, 0, 1)
 
         # ---- sclera
@@ -281,7 +281,7 @@ class Plate(Scene):
             alb = S[ti, pi_] * 0.93
             diff = np.clip((n @ Lk + 0.2) / 1.2, 0, 1)
             spec = np.clip((n * Hk[m]).sum(1), 0, 1) ** 36 * 0.45
-            out[m] = alb * (0.07 + 0.98 * diff) + spec + rim_of(n, 0.55)
+            out[m] = alb * (0.07 + 0.98 * diff) + spec + rim_of(n, 0.55, m)
         # ---- cornea: refraction onto the iris, fresnel, lancet catchlight
         m = mat == M_COR
         if m.any():
@@ -333,7 +333,7 @@ class Plate(Scene):
             val = through * (1 - F) + F * env
             # limbal shadow ring just inside the cornea's edge
             lim = np.clip((pp[:, 2] - A.Z_LIM) / 0.035, 0, 1)
-            out[m] = val * (0.35 + 0.65 * lim) + rim_of(n, 0.25)
+            out[m] = val * (0.35 + 0.65 * lim) + rim_of(n, 0.25, m)
         # ---- nerve
         m = mat == M_NERVE
         if m.any():
@@ -344,7 +344,7 @@ class Plate(Scene):
                 + 0.06 * nz.perlin2(ph * 4.0, pp[:, 2] * 9.0, seed=4)
             diff = np.clip((n @ Lk + 0.25) / 1.25, 0, 1)
             spec = np.clip((n * Hk[m]).sum(1), 0, 1) ** 24 * 0.25
-            out[m] = 0.80 * stri * (0.08 + 0.95 * diff) + spec + rim_of(n, 0.5)
+            out[m] = 0.80 * stri * (0.08 + 0.95 * diff) + spec + rim_of(n, 0.5, m)
         # ---- nerve cut end
         m = mat == M_CAP
         if m.any():

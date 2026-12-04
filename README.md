@@ -119,5 +119,10 @@ python3 tools/snapshot.py manus --bench 60                # ms per frame
 * Kanji and kana stroke data for plate IV come from **KanjiVG** © Ulrich Apel,
   licensed CC BY-SA 3.0 (https://kanjivg.tagaini.net). The derived data file
   `gothic_xerox/scenes/_bodo_strokes.py` is distributed under the same licence.
+* The blackletter of the title card is drawn from outline data derived from
+  **UnifrakturCook** © 2010 j. 'mach' wust, © 2009 Peter Wiegel, under the SIL Open
+  Font License 1.1. The data file `gothic_xerox/scenes/_blackletter_glyphs.py` is a
+  Modified Version under the same licence (full text inside the file); it is not
+  offered as a font and does not use the Reserved Font Name.
 * Glyph coverage tables were measured from DejaVu Sans Mono, Liberation Mono and
   JetBrains Mono (only numeric measurements are stored).
