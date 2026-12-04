@@ -1,48 +1,63 @@
 """PLATE IV -- 暴動 (BODO): riot, in Japanese.
 
-The word 暴動 (bo-do, "riot") is written live with a calligraphy brush in the
-correct stroke order, signed with ライオット (the katakana loan-word "riot")
-and sealed with a carved hanko of 力 (chikara, "force").  The copier then
-photocopies the sheet into hard toner -- and the copy riots: it cracks,
-shatters, is whipped into a vortex that closes like an ensō, slams back
-together, and finally decays copy-of-a-copy into black.
+The word 暴動 (bo-do, "riot") is written live with a calligraphy brush in
+the correct stroke order, signed in a vertical column with ライオット (the
+katakana loan-word "riot") and sealed with a carved hanko of 力 (chikara,
+"force").  The seal's impact presses the sheet into hard toner; the copy
+then riots -- cracks, shatters, is torn into a curl-noise storm of toner
+that condenses into an enso, unspools back into the characters *in stroke
+order*, and finally decays copy-of-a-copy into black.
 
 Storyboard (40 s loop, cycle time tau)
 --------------------------------------
- 0.0 -  0.8  black sheet.
- 0.8 - 12.6  暴 (15 strokes) then 動 (11 strokes) written stroke by stroke;
-             the wet brush tip glints, fresh ink shines then dries, long fast
-             strokes run dry into kasure streaks, flicks throw droplets.
-12.8 - 14.9  ライオット brushed small in a vertical signature column.
-15.0 - 15.8  the 力 hanko seal thuds in (overshoot, shake, spatter).
-17.0 - 19.4  the copier's scan bar sweeps the sheet; behind it the brush
-             work hardens into binary toner (bleed, mottling, pinholes).
-19.4 - 22.0  pressure builds: tremor, misregistration, toner flakes lift.
-22.0 - 22.6  cracks race out from the impact point.
-22.6 - 29.6  RIOT: rigid shards explode and spin, dissolve into a swirling
-             vortex of toner (coherent travelling waves + differential
-             rotation) that organises into an ensō ring with a dry tail.
-29.6 - 32.4  the ring collapses; every particle flies home; lock-in thud.
-33.2 - 38.4  generation loss: each re-copy erodes, bleeds and slips the
+ 0.0 -  0.7  black sheet (under the scan lamp: the model sheet shows through).
+ 0.7 - 12.3  暴 (15 strokes) then 動 (11 strokes), stroke by stroke: the brush
+             (tip, hair bundle, shaft) presses in, runs, stops (tome), flicks
+             (hane) or sweeps out (harai); fresh ink shines then dries; long
+             fast strokes run dry into kasure; flicks throw droplets.
+12.6 - 14.4  ライオット brushed small in the signature column.
+14.9         the 力 hanko thuds in (overshoot, shake, spatter); the shock
+             presses the soft brush ink into hard toner, radiating from the seal.
+18.8 - 21.0  pressure: tremor, misregistration, toner flakes lift, cracks
+             race out from between the two characters.
+21.0 - 28.5  RIOT: shards explode, are torn into filaments by a curl-noise
+             flow (divergence-free sum of travelling Fourier modes + a
+             growing vortex), and condense into an enso with a dry tail.
+28.5 - 31.0  the enso unspools: toner streams home stroke by stroke, in
+             stroke order, re-writing 暴動; the seal slams back last.
+32.6 - 38.6  generation loss: each re-copy erodes, bleeds and slips the
              image until it dissolves into black.  Loop.
-Every scan-bar pass is answered: under the lamp the soft ink reads as hard
-copy, flying toner is shoved by the light, and the bar *is* the copy pass.
+
+Scan bar (engine-scheduled, every pass is answered)
+    writing / hold / black: the lamp acts as a light-table -- the model sheet
+    (thin centre lines of every stroke) and the stroke-order numerals glow
+    through the paper under the bar.  Riot: light pressure shoves the toner
+    storm forward and ignites it.  Decay: the lamp briefly re-reads the
+    first-generation master beneath the bar.
 
 Technique
 ---------
-* Stroke geometry: KanjiVG cubic Béziers (see _bodo_strokes.py, CC BY-SA 3.0)
-  resampled by arc length; corners/hooks found from the turning angle.
-* Brush: width profiles per stroke type (press-in "kihitsu", tome stops,
-  harai sweeps, hane hooks, swelling dots, shoulder presses at turns) with a
-  slow wobble; each stroke is rasterised once per canvas size into bbox-local
-  maps of soft coverage, *first-arrival arc length* and across-stroke offset,
-  so a partially written stroke is just ``arrival <= u(t)`` plus the round
-  tip stamp.  Bristle bundles run dry against an ink-load model (re-dipped
-  every few strokes) giving kasure streaks; flick strokes bake droplets.
-* The riot is closed-form in time (seekable, deterministic): shards (Worley
-  cells of the toner) follow exponential explosions with spin, then blend into
-  a vortex field and an ensō target ring, then ease back home.
+* Stroke geometry: KanjiVG cubic Béziers (_bodo_strokes.py, CC BY-SA 3.0),
+  arc-length resampled; corners / hooks from the turning angle.
+* ASCII hinting: per canvas size the kanji are warped by monotone piecewise-
+  linear maps (x and y separately) that snap every horizontal stem onto a
+  row band and every vertical stem onto column bands, with at least one
+  empty row / column between overlapping stems; horizontal strokes get a
+  whole number of rows of thickness, verticals a whole number of columns.
+  (The 2x4 shape mapper turns 2-px horizontal bands into '|' -- hinting is
+  what makes 暴動 legible down to 100x30.)
+* Brush: per stroke-type radius profiles (angled press-in head, tome stops,
+  shoulder presses, hane hooks, harai sweeps, swelling dots); a round brush
+  is swept as capsules into bbox-local maps of coverage, first-arrival arc
+  length and across-stroke offset, once per size.  Bristle bundles run dry
+  against an ink-load model (re-dipped every few strokes) -> kasure.  A
+  partially written stroke is just ``arrival_time <= p`` plus the brush.
+* Riot: particles are (stroke, u, v) coordinates, integrated once per
+  process through the flow in size-independent glyph units (12 Hz key
+  frames); each size only maps them to pixels.  Ensō / return are closed-
+  form blends, so every frame is seekable and deterministic.
 * Japanese never touches the character grid as text -- it is all light.
+  The scene never drives the copier; it only reads ``f.bar``.
 """
 from __future__ import annotations
 
@@ -52,69 +67,83 @@ import numpy as np
 
 from ..engine import noise as nz
 from ..engine import raster as rs
-from ..engine.mathx import ease_in_out, smoothstep
 from ..engine.scene import Scene
 from ._bodo_strokes import GLYPHS
 
 F32 = np.float32
-TAU2 = 2.0 * math.pi
+TAU = 2.0 * math.pi
 
+# ------------------------------------------------------------------ timeline
 CYCLE = 40.0
-T_WRITE0, T_WRITE1 = 0.8, 12.6
-T_KANA0, T_KANA1 = 12.8, 14.9
-T_SEAL = 15.0
-T_COPY, T_COPY_DUR = 17.0, 2.4
-T_HOLD = T_COPY + T_COPY_DUR
-T_CRACK = 22.0
-T_SHATTER = 22.6
-T_RETURN0, T_RETURN1 = 29.6, 32.4
-T_DECAY0, T_DECAY1 = 33.2, 38.4
+T_WRITE0, T_WRITE1 = 0.7, 12.3
+T_KANA0, T_KANA1 = 12.6, 14.4
+T_SEAL = 14.9
+T_TENSE = 18.8
+T_CRACK = 20.4
+T_SHATTER = 21.0
+U_RING0, U_RING1 = 4.3, 5.9          # seconds after the shatter: storm -> enso
+T_RETURN0, T_RETURN1 = 28.5, 31.0
+T_DECAY0, T_DECAY1 = 32.6, 38.6
+FLOW_HZ = 12.0
+U_FLOW = U_RING1 + 0.25
+N_PART = 8000
 
-KANJI_W = 3.55     # base brush radius for kanji, KanjiVG units (box = 109)
-KANA_W = 7.0       # base brush radius for the small katakana
-PARTICLE_CAP = 14000
+KANJI_W = 3.55   # natural brush radius, KanjiVG units (box = 109)
+ORDER = ("BO", "DO", "RA", "I", "O", "TSU", "TO")
+SWEEP = ("P", "N", "T", "HP")
+FLICK = ("P", "N", "T", "VG", "HZG", "HP")
+ENTRY = ("H", "HZ", "HZG", "HP", "V", "VG", "P", "T")
 
 
 def _ss(e0, e1, x):
-    t = np.clip((x - e0) / (e1 - e0 if e1 != e0 else 1e-6), 0.0, 1.0)
+    t = np.clip((np.asarray(x, dtype=np.float64) - e0) / (e1 - e0 if e1 != e0 else 1e-6), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _sf(e0, e1, x):
+    t = min(max((x - e0) / (e1 - e0 if e1 != e0 else 1e-6), 0.0), 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
 # ---------------------------------------------------------------------------
-# stroke geometry (size independent, computed once per process)
+# stroke geometry (size independent, once per process)
 # ---------------------------------------------------------------------------
 class StrokeDef:
-    __slots__ = ("code", "pts", "s", "L", "corners", "glyph", "index")
+    __slots__ = ("code", "glyph", "index", "kanji", "pts", "L", "cfrac")
 
     def __init__(self, code, flat, glyph, index, step=0.5):
-        self.code = code
-        self.glyph = glyph
-        self.index = index
+        self.code, self.glyph, self.index = code, glyph, index
+        self.kanji = glyph in ("BO", "DO")
         a = np.asarray(flat, dtype=np.float64)
         parts = [a[0:2][None, :]]
         p0 = a[0:2]
         for j in range(2, len(a), 6):
             c1, c2, p1 = a[j:j + 2], a[j + 2:j + 4], a[j + 4:j + 6]
-            ln = np.linalg.norm(c1 - p0) + np.linalg.norm(c2 - c1) + np.linalg.norm(p1 - c2)
-            n = max(int(math.ceil(ln / 0.25)), 2)
+            n = max(int(math.ceil((np.linalg.norm(c1 - p0) + np.linalg.norm(c2 - c1)
+                                   + np.linalg.norm(p1 - c2)) / 0.25)), 2)
             t = np.linspace(0.0, 1.0, n + 1)[1:, None]
             mt = 1.0 - t
             parts.append(mt ** 3 * p0 + 3 * mt * mt * t * c1 + 3 * mt * t * t * c2 + t ** 3 * p1)
             p0 = p1
         P = np.concatenate(parts)
-        seg = np.hypot(*np.diff(P, axis=0).T)
-        keep = np.r_[True, seg > 1e-9]
-        P = P[keep]
         d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
-        L = float(d[-1])
-        n = max(int(math.ceil(L / step)), 2)
-        s = np.linspace(0.0, L, n + 1)
+        keep = np.r_[True, np.diff(d) > 1e-9]
+        P, d = P[keep], d[keep]
+        self.L = float(d[-1])
+        n = max(int(math.ceil(self.L / step)), 2)
+        s = np.linspace(0.0, self.L, n + 1)
         self.pts = np.stack([np.interp(s, d, P[:, 0]), np.interp(s, d, P[:, 1])], 1)
-        self.s = s
-        self.L = L
-        self.corners = self._find_corners()
+        self.cfrac = self._corners(s)
+        if self.kanji and code in ("H", "HZ", "HZG", "HP"):
+            # calm the rising horizontals (they read better inside one row band)
+            k = len(s) if code == "H" or not self.cfrac else int(self.cfrac[0] * (len(s) - 1))
+            if k > 4:
+                Q = self.pts[:k]
+                m = np.polyfit(Q[:, 0], Q[:, 1], 1)[0]
+                pivot = Q[:, 0].mean() if code == "H" else Q[-1, 0]
+                self.pts[:k, 1] -= 0.6 * m * (Q[:, 0] - pivot)
 
-    def _find_corners(self):
+    def _corners(self, s):
         p = self.pts
         if len(p) < 9:
             return []
@@ -124,497 +153,708 @@ class StrokeDef:
         turn = np.zeros(len(ang))
         turn[w:-w] = ang[2 * w:] - ang[:-2 * w]
         mag = np.abs(turn)
-        out = []
-        i = 0
+        out, i = [], 0
         while i < len(mag):
             if mag[i] > 0.95:
                 j = i
                 while j + 1 < len(mag) and mag[j + 1] > 0.95:
                     j += 1
                 k = i + int(np.argmax(mag[i:j + 1]))
-                out.append(float(self.s[min(k + 1, len(self.s) - 1)]))
+                out.append(float(s[min(k + 1, len(s) - 1)]) / self.L)
                 i = j + 1
             else:
                 i += 1
         return out
 
-    def width(self, s, W, seed):
-        """Brush radius (KanjiVG units) along arc length ``s``."""
-        L = self.L
-        code = self.code
-        a = 0.9 * W
-        press_in = 0.62 + 0.62 * _ss(0.0, a, s) - 0.24 * _ss(a, 2.6 * a, s)
-        tome = 1.0 + 0.10 * _ss(L - 2.4 * W, L - 0.6 * W, s)
-        c0 = self.corners[0] if self.corners else None
-        ch = self.corners[-1] if self.corners else None
-        if code == "H":
-            f = 0.80 * press_in * tome
-        elif code == "V":
-            f = 1.0 * press_in * tome
-        elif code in ("HZ", "HZG", "HP") and c0 is not None:
-            body = 0.80 + 0.20 * _ss(c0 - W, c0 + W, s)
-            bump = 1.0 + 0.34 * np.exp(-((s - c0) / (0.9 * W)) ** 2)
-            f = body * press_in * bump
-            if code == "HZ":
-                f = f * tome
-            elif code == "HZG":
-                hk = ch if (ch is not None and ch > c0 + 2 * W) else L - 2.5 * W
-                f = f * (1.0 + 0.2 * np.exp(-((s - hk) / (0.8 * W)) ** 2)) * (1.0 - 0.88 * _ss(hk, L, s))
-            else:  # HP: horizontal, shoulder, then a harai sweep
-                f = f * (1.0 - 0.9 * _ss(c0 + 0.12 * (L - c0), L, s))
-        elif code == "P":
-            f = press_in * (1.0 - 0.93 * _ss(0.36 * L, L, s) ** 0.9)
-        elif code == "N":
-            f = (0.42 + 0.98 * _ss(0.0, 0.8 * L, s)) * (1.0 - 0.8 * _ss(0.84 * L, L, s))
-        elif code == "VG":
-            hk = ch if ch is not None else L - 2.5 * W
-            f = press_in * (1.0 + 0.22 * np.exp(-((s - hk) / (0.8 * W)) ** 2)) * (1.0 - 0.9 * _ss(hk, L, s))
-        elif code == "D":
-            f = 0.38 + 0.94 * _ss(0.0, 0.9 * L, s)
-        elif code == "T":
-            f = (0.7 + 0.6 * _ss(0.0, 0.6 * a, s)) * (1.0 - 0.86 * _ss(0.2 * L, L, s))
-        else:
-            f = press_in
-        wob = 1.0 + 0.12 * (nz.value1(s * 0.22 + seed * 7.31, seed=seed) - 0.5)
-        return np.maximum(f * wob * W, 0.18 * W * 0.4)
+    def stems(self):
+        """(horizontal stem, vertical stem) as (coord, extent0, extent1) in units, or None."""
+        c, P, n = self.code, self.pts, len(self.pts)
+        k0 = int(self.cfrac[0] * (n - 1)) if self.cfrac else None
+        hs = vs = None
+        if c == "H":
+            hs = P
+        elif c in ("HZ", "HZG", "HP") and k0:
+            hs = P[:k0]
+            if c == "HZ":
+                vs = P[k0:]
+        elif c == "V":
+            vs = P
+        elif c == "VG":
+            vs = P[:int(self.cfrac[-1] * (n - 1))] if self.cfrac else P
+        h = None if hs is None or len(hs) < 2 else (hs[:, 1].mean(), hs[:, 0].min(), hs[:, 0].max())
+        v = None if vs is None or len(vs) < 2 else (vs[:, 0].mean(), vs[:, 1].min(), vs[:, 1].max())
+        return h, v
 
 
-def _stroke_defs():
-    out = []
-    for key in ("BO", "DO", "RA", "I", "O", "TSU", "TO"):
-        for i, (code, flat) in enumerate(GLYPHS[key]):
-            out.append(StrokeDef(code, flat, key, i))
-    return out
+STROKES = [StrokeDef(code, flat, key, i) for key in ORDER for i, (code, flat) in enumerate(GLYPHS[key])]
+NS = len(STROKES)
+SEAL_DEFS = [s for s in STROKES if s.glyph == "DO" and s.index in (9, 10)]   # 力, right half of 動
+STEMS = {}
+for _k in ORDER:
+    _h = [s.stems()[0] for s in STROKES if s.glyph == _k]
+    _v = [s.stems()[1] for s in STROKES if s.glyph == _k]
+    STEMS[_k] = ([x for x in _h if x], [x for x in _v if x])
 
 
-STROKES = _stroke_defs()
-# the seal carves 力 -- the right-hand component of 動 (its strokes 10 & 11)
-SEAL_STROKES = [s for s in STROKES if s.glyph == "DO" and s.index in (9, 10)]
+def _u_of_p(p, code):
+    """Arc fraction drawn at time fraction p (sweeps accelerate, others press/run/stop)."""
+    if code in SWEEP:
+        return p * p * (1.6 - 0.6 * p)
+    return 0.45 * p + 0.55 * p * p * (3 - 2 * p)
+
+
+_PT = np.linspace(0.0, 1.0, 41)
+_UT = {c: _u_of_p(_PT, c) for c in ("H", "P")}
+
+
+def _p_of_u(u, code):
+    return np.interp(np.clip(u, 0.0, 1.0), _UT["P" if code in SWEEP else "H"], _PT)
 
 
 def _schedule():
-    """(t0, t1) for every stroke, scaled into the writing windows."""
-    kanji = [s for s in STROKES if s.glyph in ("BO", "DO")]
-    kana = [s for s in STROKES if s.glyph not in ("BO", "DO")]
-
-    def plan(strokes, speed, base, gap_base, t0, t1):
-        times = []
-        t = 0.0
-        prev_end = None
+    def plan(strokes, speed, base, gap0, t0, t1):
+        times, t, prev = [], 0.0, None
         for st in strokes:
-            if prev_end is not None:
-                travel = float(np.hypot(*(st.pts[0] - prev_end)))
-                gap = gap_base + travel / 520.0
-                if st.index == 0:  # moving on to a new character: breathe
-                    gap += 0.22
-                t += gap
-            dur = base + st.L / speed
-            if st.code in ("P", "N", "T", "HP"):
-                dur *= 0.85  # sweeps are thrown quickly
-            times.append([t, t + dur])
+            if prev is not None:
+                t += gap0 + float(np.hypot(*(st.pts[0] - prev))) / 520.0 + (0.22 if st.index == 0 else 0.0)
+            dur = (base + st.L / speed) * (0.85 if st.code in SWEEP else 1.0)
+            times.append((t, t + dur))
             t += dur
-            prev_end = st.pts[-1]
-        total = t
-        k = (t1 - t0) / total
+            prev = st.pts[-1]
+        k = (t1 - t0) / t
         return [(t0 + a * k, t0 + b * k) for a, b in times]
 
-    sched = plan(kanji, 150.0, 0.13, 0.09, T_WRITE0, T_WRITE1)
-    sched += plan(kana, 260.0, 0.05, 0.05, T_KANA0, T_KANA1)
-    return np.array(sched, dtype=np.float64)
+    kanji = [s for s in STROKES if s.kanji]
+    kana = [s for s in STROKES if not s.kanji]
+    return np.array(plan(kanji, 150.0, 0.13, 0.09, T_WRITE0, T_WRITE1)
+                    + plan(kana, 260.0, 0.05, 0.05, T_KANA0, T_KANA1), dtype=np.float64)
 
 
 SCHED = _schedule()
-# brush re-dipped before these kanji strokes (indices into STROKES)
-_DIPS = {0, 5, 9, 15, 20, 24, 26, 32}
+_DIPS = {0, 5, 9, 15, 20, 24, 26, 32}    # brush re-dipped before these strokes
+INK_D0 = []
+_last = 0
+for _i in range(NS):
+    _last = _i if _i in _DIPS else _last
+    INK_D0.append(0.09 * (_i - _last))
 
 
-def _ink_load():
-    d0 = []
-    last = 0
-    for i in range(len(STROKES)):
-        if i in _DIPS:
-            last = i
-        d0.append(0.08 * (i - last))
-    return d0
+# ---------------------------------------------------------------------------
+# composition (in units of the glyph box g)
+# ---------------------------------------------------------------------------
+KANA_K = 0.17      # kana box
+SEAL_Q = 0.17      # seal square
 
 
-INK_D0 = _ink_load()
+def _canon(portrait):
+    """Glyph boxes ``key -> (x, y, size)`` and the seal box, in g units, plus
+    the composition's ink bbox and its riot anchors."""
+    place = {}
+    k = KANA_K
+    if not portrait:
+        place["BO"] = (0.0, 0.0, 1.0)
+        place["DO"] = (0.818, 0.0, 1.0)
+        xc = 0.818 + 0.881 + 0.07 + SEAL_Q * 0.5
+        ytop = 0.078
+        bbox = (0.115, 0.105, xc + SEAL_Q * 0.5, 0.97)
+        impact = (0.893, 0.52)
+    else:
+        place["BO"] = (0.125, 0.0, 1.0)
+        place["DO"] = (0.125, 0.88, 1.0)
+        xc = SEAL_Q * 0.5
+        ytop = 0.078 + 0.79
+        bbox = (0.0, 0.105, 0.125 + 0.881, 1.76)
+        impact = (0.56, 0.93)
+    y = ytop
+    for key in ("RA", "I", "O", "TSU", "TO"):
+        if key == "TSU":   # small tsu: smaller, pushed up and right (vertical writing)
+            place[key] = (xc - 0.5 * k + 0.16 * k, y - 0.08 * k, 0.75 * k)
+            y += 0.66 * k
+        else:
+            place[key] = (xc - 0.5 * k, y, k)
+            y += 0.86 * k
+    seal = (xc - SEAL_Q * 0.5, y + 0.14 * k, SEAL_Q)
+    bbox = (bbox[0], bbox[1], bbox[2], max(bbox[3], seal[1] + SEAL_Q))
+    centre = ((bbox[0] + bbox[2]) * 0.5, (bbox[1] + bbox[3]) * 0.5)
+    return place, seal, bbox, centre, impact
+
+
+# ---------------------------------------------------------------------------
+# rasterisation helpers
+# ---------------------------------------------------------------------------
+def _hint(stems, nat0, scale, cell, th, lo=-20.0, hi=130.0):
+    """Monotone piecewise-linear map units -> px that centres every stem body
+    on the cell grid (``th`` cells thick) with >= 1 empty cell between
+    overlapping stems."""
+    us, ps, placed = [], [], []
+    sep = (th + 1) * cell
+    last = -1e9
+    for (c, e0, e1) in sorted(stems):
+        if us and c - us[-1] < 0.3:
+            continue
+        nat = nat0 + c * scale
+        snap = (math.floor(nat / cell) + 0.5) * cell if th % 2 else round(nat / cell) * cell
+        for (pc, a, b) in placed:
+            ov = min(e1, b) - max(e0, a)
+            if ov > 0.15 * min(e1 - e0, b - a):
+                snap = max(snap, pc + sep)
+        snap = max(snap, last + 0.25)
+        placed.append((snap, e0, e1))
+        us.append(c)
+        ps.append(snap)
+        last = snap
+    if not us:
+        return np.array([lo, hi]), np.array([nat0 + lo * scale, nat0 + hi * scale])
+    d0 = ps[0] - (nat0 + us[0] * scale)
+    d1 = ps[-1] - (nat0 + us[-1] * scale)
+    return (np.array([lo] + us + [hi]),
+            np.array([nat0 + lo * scale + d0] + ps + [nat0 + hi * scale + d1]))
+
+
+def _resample(P, step):
+    d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
+    keep = np.r_[True, np.diff(d) > 1e-6]
+    P, d = P[keep], d[keep]
+    n = max(int(math.ceil(d[-1] / step)), 1)
+    s = np.linspace(0.0, d[-1], n + 1)
+    return np.stack([np.interp(s, d, P[:, 0]), np.interp(s, d, P[:, 1])], 1), s
+
+
+def _rast(x, y, r, u, asp, w, h, pad=0.0):
+    """Sweep a round brush (radius ``r``, physical px) along the polyline as
+    capsules.  Returns (x0, y0, alpha, first-arrival u, across offset v)."""
+    rmax = float(r.max())
+    x0 = max(int(math.floor(x.min() - (rmax + pad) / asp - 2)), 0)
+    x1 = min(int(math.ceil(x.max() + (rmax + pad) / asp + 2)), w)
+    y0 = max(int(math.floor(y.min() - rmax - pad - 2)), 0)
+    y1 = min(int(math.ceil(y.max() + rmax + pad + 2)), h)
+    if x0 >= x1 or y0 >= y1 or len(x) < 2:
+        z = np.zeros((0, 0), F32)
+        return 0, 0, z, z, z
+    bw, bh = x1 - x0, y1 - y0
+    ax, ay, bx, by = x[:-1], y[:-1], x[1:], y[1:]
+    dx = (bx - ax) * asp
+    dy = by - ay
+    l2 = dx * dx + dy * dy
+    Rw = rmax + 0.5 * math.sqrt(float(l2.max())) + 1.0
+    ox = np.arange(-int(math.ceil(Rw / asp)), int(math.ceil(Rw / asp)) + 1)
+    oy = np.arange(-int(math.ceil(Rw)), int(math.ceil(Rw)) + 1)
+    OX, OY = np.meshgrid(ox, oy)
+    gx = np.floor((ax + bx) * 0.5).astype(np.int64)[:, None] + OX.ravel()[None, :]
+    gy = np.floor((ay + by) * 0.5).astype(np.int64)[:, None] + OY.ravel()[None, :]
+    rx = (gx + 0.5 - ax[:, None]) * asp
+    ry = gy + 0.5 - ay[:, None]
+    dx, dy, l2 = dx[:, None], dy[:, None], l2[:, None]
+    t = np.clip((rx * dx + ry * dy) / np.maximum(l2, 1e-9), 0.0, 1.0)
+    cx = rx - t * dx
+    cy = ry - t * dy
+    dist = np.sqrt(cx * cx + cy * cy)
+    rr = r[:-1, None] + t * (r[1:] - r[:-1])[:, None]
+    a = np.clip(rr + 0.5 - dist, 0.0, 1.0)
+    ok = (a > 0) & (gx >= x0) & (gx < x1) & (gy >= y0) & (gy < y1)
+    idx = ((gy - y0) * bw + (gx - x0))[ok]
+    av = a[ok].astype(F32)
+    uu = (u[:-1, None] + t * (u[1:] - u[:-1])[:, None])[ok]
+    vv = ((cy * dx - cx * dy) / np.sqrt(np.maximum(l2, 1e-9)) / np.maximum(rr, 1e-3))[ok]
+    alpha = np.zeros(bh * bw, F32)
+    np.maximum.at(alpha, idx, av)
+    arr = np.full(bh * bw, 9.0, F32)
+    vmap = np.zeros(bh * bw, F32)
+    _, first = np.unique(idx, return_index=True)
+    arr[idx[first]] = uu[first]
+    vmap[idx[first]] = vv[first]
+    return x0, y0, alpha.reshape(bh, bw), arr.reshape(bh, bw), vmap.reshape(bh, bw)
+
+
+def _radius(code, s, L, E, RH, RV, cf):
+    """Brush radius (physical px) along arc length ``s`` (px)."""
+    bump = lambda c, wd: np.exp(-((s - c) / wd) ** 2)   # noqa: E731
+    sm = lambda a, b: _ss(a, b, s)                         # noqa: E731
+    k = RV
+    c0 = E + cf[0] * (L - E) if cf else None
+    c1 = E + cf[-1] * (L - E) if cf else None
+    headH = 0.58 * (RH + RV)
+
+    def head(body, big):
+        return body + (big - body) * (1.0 - sm(E, E + 1.8 * k))
+
+    if code == "H":
+        r = head(RH, headH) * (1.0 + 0.16 * bump(L - 0.9 * k, 0.8 * k))
+    elif code == "V":
+        r = head(0.95 * RV, 1.12 * RV) * (1.0 + 0.07 * bump(L - k, k))
+    elif code in ("HZ", "HZG", "HP"):
+        c = c0 if c0 is not None else 0.6 * L
+        post = {"HZ": 0.86, "HZG": 0.92, "HP": 0.85}[code] * RV
+        r = head(RH, headH)
+        r = r + (post - RH) * sm(c - 0.3 * k, c + 0.9 * k) + 0.32 * RV * bump(c + 0.1 * k, 0.7 * k)
+        if code == "HZ":
+            r = r * (1.0 + 0.06 * bump(L - k, k))
+        elif code == "HZG":
+            hk = c1 if (c1 is not None and c1 > c + 3 * k) else L - 2.2 * k
+            r = r * (1.0 + 0.15 * bump(hk, 0.8 * k)) * (1.0 - 0.86 * sm(hk, L))
+        else:
+            r = r * (1.0 - 0.9 * sm(c + 0.15 * (L - c), L) ** 0.9)
+    elif code == "P":
+        r = head(0.88 * RV, 1.06 * RV) * (1.0 - 0.9 * sm(0.3 * L, L) ** 0.85)
+    elif code == "N":
+        r = RV * (0.42 + 0.85 * sm(0.0, 0.78 * L)) * (1.0 - 0.88 * sm(0.83 * L, L))
+    elif code == "VG":
+        hk = c1 if c1 is not None else L - 2.2 * k
+        r = head(0.95 * RV, 1.12 * RV) * (1.0 + 0.14 * bump(hk, 0.8 * k)) * (1.0 - 0.88 * sm(hk, L))
+    elif code == "D":
+        r = RV * (0.45 + 0.8 * sm(0.0, 0.85 * L))
+    elif code == "T":
+        r = head(0.95 * RV, 1.1 * RV) * (1.0 - 0.88 * sm(0.3 * L, L))
+    else:
+        r = np.full_like(s, RV)
+    return np.maximum(r, 0.4)
+
+
+class Stroke:
+    """One stroke at one canvas size."""
+    __slots__ = ("x0", "y0", "x1", "y1", "ink", "tarr", "alpha", "tx", "ty", "tr", "R")
+
+
+# ---------------------------------------------------------------------------
+# riot: size-independent particle flow (glyph units), once per orientation
+# ---------------------------------------------------------------------------
+_RIOT = {}
+
+
+def _riot_canon(portrait):
+    R = _RIOT.get(portrait)
+    if R is not None:
+        return R
+    rng = np.random.default_rng(4242 + int(portrait))
+    place, seal, bbox, centre, impact = _canon(portrait)
+    # particle budget proportional to ink area
+    area = []
+    for st in STROKES:
+        s = place[st.glyph][2]
+        area.append(st.L * s * s * (2.2 if st.kanji else 1.2))
+    area.append((seal[2] * 109.0) ** 2 * 0.55)
+    area = np.array(area)
+    cnt = np.maximum(np.round(area / area.sum() * N_PART).astype(np.int64), 3)
+    j = np.repeat(np.arange(NS + 1), cnt)
+    n = j.size
+    u = rng.random(n)
+    v = rng.random(n) * 2.0 - 1.0
+    X = np.empty(n)
+    Y = np.empty(n)
+    for i, st in enumerate(STROKES):
+        m = j == i
+        gx0, gy0, s = place[st.glyph]
+        P = st.pts
+        k = u[m] * (len(P) - 1)
+        i0 = np.minimum(k.astype(np.int64), len(P) - 2)
+        f = k - i0
+        px = P[i0, 0] + (P[i0 + 1, 0] - P[i0, 0]) * f
+        py = P[i0, 1] + (P[i0 + 1, 1] - P[i0, 1]) * f
+        tx, ty = P[i0 + 1, 0] - P[i0, 0], P[i0 + 1, 1] - P[i0, 1]
+        tn = np.hypot(tx, ty) + 1e-9
+        wdt = (KANJI_W if st.kanji else 4.0) * (1.0 - 0.6 * u[m] ** 3)
+        X[m] = gx0 + (px - ty / tn * v[m] * wdt) / 109.0 * s
+        Y[m] = gy0 + (py + tx / tn * v[m] * wdt) / 109.0 * s
+    m = j == NS
+    X[m] = seal[0] + (0.06 + 0.88 * u[m]) * seal[2]
+    Y[m] = seal[1] + (0.06 + 0.88 * (v[m] * 0.5 + 0.5)) * seal[2]
+    # explosion: worley shards fly out of the impact
+    cx, cy = impact
+    _, _, cid = nz.worley2(X / 0.065, Y / 0.065, seed=7)
+    _, sid = np.unique(cid, return_inverse=True)
+    ns = int(sid.max()) + 1
+    c_n = np.maximum(np.bincount(sid, minlength=ns), 1)
+    scx = np.bincount(sid, weights=X, minlength=ns) / c_n
+    scy = np.bincount(sid, weights=Y, minlength=ns) / c_n
+    ddx, ddy = scx - cx, scy - cy
+    dn = np.hypot(ddx, ddy) + 1e-3
+    spd = (0.7 + 1.1 * rng.random(ns)) * (0.7 + 0.7 * np.exp(-dn / 0.45))
+    a = rng.normal(0.0, 0.4, ns)
+    ux, uy = ddx / dn, ddy / dn
+    VX = ((ux * np.cos(a) - uy * np.sin(a)) * spd)[sid]
+    VY = ((ux * np.sin(a) + uy * np.cos(a)) * spd - 0.35 * rng.random(ns))[sid]
+    SW = (rng.normal(0.0, 1.0, ns) * 4.0)[sid]          # shard spin (rad/s)
+    SCX, SCY = scx[sid], scy[sid]
+    # flow: travelling Fourier modes of a stream function (curl noise) + vortex
+    M = 6
+    th = rng.random(M) * TAU
+    lam = 0.3 + 0.75 * rng.random(M)
+    kx, ky = np.cos(th) * TAU / lam, np.sin(th) * TAU / lam
+    amp = (0.45 + 0.5 * rng.random(M)) * lam / TAU          # stream amplitude -> speed ~0.45..0.95 g/s
+    om = (0.8 + 1.6 * rng.random(M)) * np.where(rng.random(M) < 0.5, -1, 1)
+    ph = rng.random(M) * TAU
+    ax_, ay_ = (0.86, 0.42) if not portrait else (0.42, 0.86)     # keep the storm on the page
+    ccx, ccy = centre
+    nk = int(U_FLOW * FLOW_HZ) + 2
+    KF = np.empty((nk, 2, n), F32)
+    x, y = X.copy(), Y.copy()
+    sub = 1
+    dt = 1.0 / (FLOW_HZ * sub)
+    kx_, ky_, om_, ph_, amp_ = (a_[:, None] for a_ in (kx, ky, om, ph, amp))
+    for kf in range(nk):
+        KF[kf, 0], KF[kf, 1] = x, y
+        for ss in range(sub):
+            uu = (kf * sub + ss) * dt
+            e = math.exp(-2.6 * uu)
+            # rigid shard phase: translation + spin about the shard centre
+            vx = VX * e
+            vy = VY * e
+            wsp = SW * e * (1.0 - _sf(0.6, 1.6, uu))
+            vx += -wsp * (y - SCY - VY * (1 - e) / 2.6)
+            vy += wsp * (x - SCX - VX * (1 - e) / 2.6)
+            A = _sf(0.25, 1.1, uu) * (1.0 - 0.7 * _sf(3.4, 5.2, uu))
+            if A > 0:
+                c = np.cos(kx_ * x + ky_ * y + (om_ * uu + ph_)) * (amp_ * A)
+                vx += (c * ky_).sum(0)
+                vy -= (c * kx_).sum(0)
+            ex, ey = x - ccx, y - ccy
+            Om = 2.2 * _sf(1.3, 3.8, uu)
+            if Om > 0:
+                prof = Om * (0.3 + np.exp(-(ex * ex + ey * ey) / (2 * 0.5 ** 2)))
+                vx += -prof * ey
+                vy += prof * ex
+            re = np.sqrt((ex / ax_) ** 2 + (ey / ay_) ** 2) + 1e-6
+            kc = 8.0 * np.maximum(re - 1.0, 0.0) / re
+            vx -= kc * ex
+            vy -= kc * ey
+            x = x + vx * dt
+            y = y + vy * dt
+    # enso targets: rank by angle when the ring starts to gather
+    k0 = int(U_RING0 * FLOW_HZ)
+    hx, hy = KF[k0, 0] - ccx, KF[k0, 1] - ccy
+    order = np.argsort(np.arctan2(hy, hx), kind="stable")
+    rank = np.empty(n, np.int64)
+    rank[order] = np.arange(n)
+    frac = (rank + 0.5) / n
+    gap = 0.5
+    start = -math.pi * 0.62
+    ring_r = 1.05 * min(ax_, ay_)
+    rr = rng.random(n)
+    thick = 0.10 * (1.0 - 0.6 * frac) + 0.012
+    hairs = np.floor(rr * 9).astype(np.int64)
+    hth = rng.random(9)
+    dry = np.clip((frac - 0.5) / 0.5, 0, 1)
+    R = dict(
+        n=n, j=j, u=u.astype(F32), v=v.astype(F32), KF=KF, X0=X.astype(F32), Y0=Y.astype(F32),
+        phi=(start + frac * (TAU - gap)).astype(F32), roff=((rr - 0.5) * thick).astype(F32),
+        rb=np.where(dry * 1.3 > hth[hairs] + 0.1 * rng.random(n), 0.0, 1.0).astype(F32),
+        ring_r=ring_r, centre=centre, impact=impact, rnd=rng.random(n).astype(F32),
+    )
+    _RIOT[portrait] = R
+    return R
 
 
 # ---------------------------------------------------------------------------
 # per-size assets
 # ---------------------------------------------------------------------------
-class Raster:
-    """One stroke rasterised into its bbox."""
-
-    __slots__ = ("y0", "y1", "x0", "x1", "ink", "arr", "alpha", "tip_x", "tip_y", "tip_r", "L")
-
-
-def _rasterise(st, W, place, asp, h, w, seed, d0):
-    """place(u, v) -> (x_px, y_px); scale = px per unit (vertical)."""
-    ox, oy, sc = place
-    s = st.s
-    r_units = st.width(s, W, seed)
-    px = ox + st.pts[:, 0] * sc / asp
-    py = oy + st.pts[:, 1] * sc
-    rpx = r_units * sc
-    # resample to ~1 px segments
-    step = max(int(round(1.0 / max(sc * 0.5, 1e-3))), 1)
-    idx = np.unique(np.r_[np.arange(0, len(s), step), len(s) - 1])
-    px, py, rpx, uu = px[idx], py[idx], rpx[idx], s[idx] / st.L
-    pad = float(rpx.max()) / asp + 3.0
-    x0 = max(int(math.floor(px.min() - pad)), 0)
-    x1 = min(int(math.ceil(px.max() + pad)) + 1, w)
-    pady = float(rpx.max()) + 3.0
-    y0 = max(int(math.floor(py.min() - pady)), 0)
-    y1 = min(int(math.ceil(py.max() + pady)) + 1, h)
-    R = Raster()
-    R.y0, R.y1, R.x0, R.x1 = y0, y1, x0, x1
-    R.L = st.L
-    if x0 >= x1 or y0 >= y1:
-        R.ink = np.zeros((0, 0), F32)
-        R.arr = np.zeros((0, 0), F32)
-        R.alpha = np.zeros((0, 0), F32)
-        R.tip_x, R.tip_y, R.tip_r = px, py, rpx
-        return R
-    gx = (np.arange(x0, x1, dtype=F32) + 0.5)[None, :]
-    gy = (np.arange(y0, y1, dtype=F32) + 0.5)[:, None]
-    shape = (y1 - y0, x1 - x0)
-    alpha = np.zeros(shape, F32)
-    arr = np.full(shape, 9.0, F32)
-    vv = np.zeros(shape, F32)
-    for i in range(len(px) - 1):
-        ax, ay, bx, by = px[i], py[i], px[i + 1], py[i + 1]
-        dx, dy = (bx - ax) * asp, by - ay
-        l2 = dx * dx + dy * dy
-        rx = (gx - ax) * asp
-        ry = gy - ay
-        if l2 < 1e-12:
-            t = np.zeros(1, F32)
-        else:
-            t = np.clip((rx * dx + ry * dy) / l2, 0.0, 1.0)
-        cx = rx - t * dx
-        cy = ry - t * dy
-        dist = np.sqrt(cx * cx + cy * cy)
-        r = rpx[i] + t * (rpx[i + 1] - rpx[i])
-        a = np.clip(r + 0.5 - dist, 0.0, 1.0)
-        new = (a > 0.0) & (arr > 8.0)
-        if np.any(new):
-            u = uu[i] + t * (uu[i + 1] - uu[i])
-            ln = math.sqrt(l2) if l2 > 1e-12 else 1.0
-            side = (cy * dx - cx * dy) / ln if l2 > 1e-12 else cx
-            v = side / np.maximum(r, 1e-3)
-            arr = np.where(new, np.broadcast_to(u, shape), arr)
-            vv = np.where(new, np.broadcast_to(v, shape), vv)
-        np.maximum(alpha, a, out=alpha)
-    # ---------------------------------------------------------------- ink
-    rng = np.random.default_rng(seed)
-    nh = 7
-    hair = np.clip(((vv + 1.0) * 0.5 * nh).astype(np.int64), 0, nh - 1)
-    edge = np.abs((np.arange(nh) + 0.5) / nh * 2 - 1)
-    theta = (0.42 + 0.75 * rng.random(nh)) * (1.0 - 0.45 * edge)
-    dk = 0.22 + 0.62 * min(st.L / 75.0, 1.0)
-    u = np.clip(arr, 0.0, 1.0)
-    dry = d0 + dk * u ** 1.7
-    streak = nz.value1(u * st.L / 5.0 + hair * 13.71, seed=seed + 3) - 0.5
-    gap = (dry + 0.38 * streak) > theta[hair]
-    tone = 0.93 + 0.05 * rng.random()
-    ink = alpha * tone * np.where(gap, 0.06, 1.0)
-    # wet pooling where the brush stops
-    if st.code in ("H", "V", "HZ", "D"):
-        ink = ink * (1.0 + 0.07 * _ss(0.8, 1.0, u))
-    # thrown droplets at the end of flicks / sweeps
-    if st.code in ("P", "N", "T", "VG", "HZG", "HP") and rng.random() < 0.85:
-        ex, ey = px[-1], py[-1]
-        k = min(3, len(px) - 1)
-        dirx, diry = (px[-1] - px[-1 - k]) * asp, py[-1] - py[-1 - k]
-        dn = math.hypot(dirx, diry) or 1.0
-        dirx, diry = dirx / dn, diry / dn
-        base_r = float(rpx.max())
-        for _ in range(int(rng.integers(1, 4))):
-            dist = base_r * (1.2 + 3.2 * rng.random())
-            spread = rng.normal(0.0, 0.35)
-            cdx = dirx * math.cos(spread) - diry * math.sin(spread)
-            cdy = dirx * math.sin(spread) + diry * math.cos(spread)
-            cxp = ex + cdx * dist / asp
-            cyp = ey + cdy * dist
-            rr = base_r * (0.12 + 0.28 * rng.random())
-            d2 = np.sqrt(((gx - cxp) * asp) ** 2 + (gy - cyp) ** 2)
-            drop = np.clip(rr + 0.5 - d2, 0.0, 1.0) * 0.95
-            m = drop > 0
-            ink = np.where(m, np.maximum(ink, drop), ink)
-            alpha = np.maximum(alpha, drop)
-            arr = np.where(m & (arr > 8.0), 1.0, arr)
-    R.ink = ink.astype(F32)
-    R.arr = arr.astype(F32)
-    R.alpha = alpha.astype(F32)
-    R.tip_x, R.tip_y, R.tip_r = px.astype(F32), py.astype(F32), rpx.astype(F32)
-    return R
-
-
 class Assets:
-    """Everything that depends on the canvas size."""
-
-    def __init__(self, w, h, asp, sy, seed):
-        self.w, self.h, self.asp = w, h, asp
-        rng = np.random.default_rng(seed + 404)
-        self._layout(w, h, asp, sy)
+    def __init__(self, w, h, asp, sx, sy, seed):
+        self.w, self.h, self.asp, self.sx, self.sy = w, h, asp, sx, sy
+        rng = np.random.default_rng(seed * 7 + 404)
+        self._layout()
+        g = self.g
+        sc = g / 109.0
+        wv = KANJI_W * sc
+        th_cols = max(1, int(round(2.0 * wv / (sx * asp))))
+        th_rows = max(1, int(round(2.0 * 0.78 * wv / sy)))
+        self.RV = 0.5 * th_cols * sx * asp * 0.96
+        self.RH = min(0.5 * th_rows * sy * 0.96, self.RV)
+        # kana: one row / two columns per stroke -- a hinted "pixel font" signature
+        self.RK = 0.5 * sy * 0.92
+        kc = max(1, int(round(2.0 * self.RK / (sx * asp))))
+        self.maps = {}
+        for key in ORDER:
+            X0, Y0, s = self.place[key]
+            hs, vs = STEMS[key]
+            tc, tr = (th_cols, th_rows) if key in ("BO", "DO") else (kc, 1)
+            self.maps[key] = (_hint(vs, (self.ox + X0 * g) / asp, s * sc / asp, sx, tc),
+                              _hint(hs, self.oy + Y0 * g, s * sc, sy, tr))
         # ---- strokes
-        self.rasters = []
-        for i, st in enumerate(STROKES):
-            if st.glyph in ("BO", "DO"):
-                place, W = self.place[st.glyph], KANJI_W
-            else:
-                place, W = self.place[st.glyph], KANA_W
-            self.rasters.append(_rasterise(st, W, place, asp, h, w, seed * 1000 + i * 17 + 3, INK_D0[i]))
+        self.strokes = [self._stroke(i, st, rng) for i, st in enumerate(STROKES)]
         soft = np.zeros((h, w), F32)
-        for R in self.rasters:
-            if R.ink.size:
-                sub = soft[R.y0:R.y1, R.x0:R.x1]
-                np.maximum(sub, R.ink, out=sub)
-        self.strokes_soft = soft
-        # ---- seal
-        self._make_seal(rng)
-        full = soft.copy()
-        self._stamp_seal(full, 1.0)
-        self.soft = full
-        self.hard = self._harden(full, rng)
-        # ---- crack network & decay noise
-        ys, xs = rs.grid(h, w)
-        cx, cy = self.impact
+        owner = np.full((h, w), -1, np.int16)
+        for i, S in enumerate(self.strokes):
+            if S.ink.size:
+                sub = soft[S.y0:S.y1, S.x0:S.x1]
+                m = S.ink > sub
+                sub[m] = S.ink[m]
+                owner[S.y0:S.y1, S.x0:S.x1][m & (S.ink > 0.2)] = i
+        self.strokes_soft = soft.copy()
+        self._seal(rng)
+        self.stamp_seal(soft, 1.0)
+        sx0, sy0 = self.seal_xy
+        sh, sw = self.seal_img.shape
+        qy0, qy1, qx0, qx1 = max(sy0, 0), min(sy0 + sh, h), max(sx0, 0), min(sx0 + sw, w)
+        seal_sub = self.seal_img[qy0 - sy0:qy1 - sy0, qx0 - sx0:qx1 - sx0]
+        owner[qy0:qy1, qx0:qx1][seal_sub > 0.3] = NS
+        self.soft = soft
+        self.owner = owner
+        # ---- hard copy (binary toner, mottled, pinholed)
+        b = rs.box_blur(soft, 1)
+        hard = np.clip((b - 0.30) * 5.5, 0.0, 1.0)
+        mot = self._lowres_noise(3.0, 55)
+        hard *= 0.9 + 0.1 * mot
+        self.hard = hard.astype(F32)
+        # per-stroke hard patches (for the stroke-order reassembly)
+        self.patch = []
+        for i, S in enumerate(self.strokes + [None]):
+            if S is None:
+                y0, y1, x0, x1 = qy0, qy1, qx0, qx1
+            else:
+                y0, y1, x0, x1 = S.y0, S.y1, S.x0, S.x1
+            if y1 <= y0 or x1 <= x0:
+                self.patch.append(None)
+                continue
+            self.patch.append((y0, y1, x0, x1, np.where(owner[y0:y1, x0:x1] == i, self.hard[y0:y1, x0:x1], 0)
+                               .astype(F32)))
+        # ---- model sheet (light table) + stroke-order numerals
+        teh = np.zeros((h, w), F32)
+        self.labels = []
+        used = set()
+        for i, S in enumerate(self.strokes):
+            if S.tx.size < 2:
+                continue
+            rs.polyline(teh, np.stack([S.tx, S.ty], 1), 0.75 if STROKES[i].kanji else 0.5, mode="max")
+            if STROKES[i].kanji:
+                c = int(round((S.tx[0] - 0.9 * self.RV / asp) / sx - 0.5))
+                r = int(round((S.ty[0] - 0.7 * self.RV) / sy - 0.5))
+                lab = str(STROKES[i].index + 1)
+                if (r, c) not in used and 1 <= r < h // sy - 1:
+                    used.update({(r, c), (r, c + 1)})
+                    self.labels.append((c, r, lab, (c + 0.5) * sx / w))
+        self.tehon = teh
+        # ---- crack network, decay noise
+        ys, xs = np.nonzero(hard > 0.3)
         f1, f2, _ = nz.worley2(xs * asp / self.shard, ys / self.shard, seed=seed + 11)
-        self.crack_line = ((f2 - f1) < 0.13) & (self.hard > 0.3)
-        self.crack_dist = np.sqrt(((xs - cx) * asp) ** 2 + (ys - cy) ** 2).astype(F32)
-        self.noise_blob = (0.62 * nz.value2(xs * asp / 2.6, ys / 2.6, seed=seed + 21)
-                           + 0.38 * nz.value2(xs * asp / 1.1, ys / 1.1, seed=seed + 22)).astype(F32)
-        self.noise_fine = rng.random((h, w), dtype=F32)
-        self._particles(rng)
+        crack = np.zeros((h, w), bool)
+        crack[ys, xs] = (f2 - f1) < 0.12
+        self.crack = crack
+        gy, gx = np.mgrid[0:h, 0:w].astype(F32)
+        ix, iy = self.impact
+        self.crack_dist = np.sqrt(((gx + 0.5 - ix) * asp) ** 2 + (gy + 0.5 - iy) ** 2).astype(F32)
+        qx, qy = self.seal_centre
+        self.seal_dist = np.sqrt(((gx + 0.5 - qx) * asp) ** 2 + (gy + 0.5 - qy) ** 2).astype(F32)
+        self.blob = (0.62 * self._lowres_noise(2.6, 21) + 0.38 * self._lowres_noise(1.1, 22)).astype(F32)
+        self.fine = rng.random((h, w), dtype=F32)
+        self._particles()
 
     # ----------------------------------------------------------------- layout
-    def _layout(self, w, h, asp, sy):
+    def _layout(self):
+        w, h, asp, sy = self.w, self.h, self.asp, self.sy
         Wp = w * asp
-        top, bot = 2.2 * sy, 2.2 * sy
-        avail_h = h - top - bot
-        avail_w = Wp - 2.0 * max(2.0 * sy, 0.03 * Wp)
-        g_h = min(avail_w / 2.36, avail_h / 1.03)
-        g_v = min(avail_w / 1.32, avail_h / 2.08)
-        self.vertical = g_v >= g_h * 0.97
-        g = g_v if self.vertical else g_h
-        self.g = g
-        sc = g / 109.0
-        k = 0.165 * g
-        q = 0.215 * g
-        self.place = {}
-        if not self.vertical:
-            total_w = 2.36 * g
-            x0p = (Wp - total_w) * 0.5
-            y0 = top + (avail_h - g) * 0.5
-            self.place["BO"] = (x0p / asp, y0, sc)
-            self.place["DO"] = ((x0p + 1.05 * g) / asp, y0, sc)
-            kx = x0p + 2.17 * g
-            ky = y0 + 0.02 * g
-            seal_x, seal_y = kx + (k - q) * 0.5 + 0.02 * g, y0 + g - q
-            comp = (x0p, y0, total_w, g)
+        top = bot = 2.0 * sy
+        side = max(1.5 * sy, 0.02 * Wp)
+        aw, ah = Wp - 2 * side, h - top - bot
+        best = None
+        for portrait in (False, True):
+            place, seal, bb, centre, impact = _canon(portrait)
+            cw, ch = bb[2] - bb[0], bb[3] - bb[1]
+            g = min(aw / cw, ah / ch) * (0.93 if portrait else 1.0)
+            if best is None or g > best[0]:
+                best = (g, portrait, place, seal, bb, centre, impact)
+        g, portrait, place, seal, bb, centre, impact = best
+        g = max(g, 8.0)
+        cw, ch = bb[2] - bb[0], bb[3] - bb[1]
+        self.g, self.portrait, self.place = g, portrait, place
+        self.ox = side + (aw - cw * g) * 0.5 - bb[0] * g     # physical px
+        self.oy = top + (ah - ch * g) * 0.5 - bb[1] * g
+        self.seal_box = seal
+        self.centre = self.to_px(*centre)
+        self.impact = self.to_px(*impact)
+        self.shard = max(0.065 * g, 3.0)
+
+    def to_px(self, X, Y):
+        return (self.ox + np.asarray(X) * self.g) / self.asp, self.oy + np.asarray(Y) * self.g
+
+    def _lowres_noise(self, scale, seed):
+        h, w = self.h, self.w
+        hy, hx = (h + 1) // 2, (w + 1) // 2
+        gy, gx = np.mgrid[0:hy, 0:hx].astype(F32)
+        n = nz.value2(gx * 2 * self.asp / scale, gy * 2 / scale, seed=seed)
+        return np.repeat(np.repeat(n, 2, 0), 2, 1)[:h, :w]
+
+    # ----------------------------------------------------------------- stroke
+    def _stroke(self, i, st, rng):
+        asp, g = self.asp, self.g
+        X0, Y0, s = self.place[st.glyph]
+        P = st.pts
+        (ux, px_), (uy, py_) = self.maps[st.glyph]
+        x = np.interp(P[:, 0], ux, px_)
+        y = np.interp(P[:, 1], uy, py_)
+        if st.kanji:
+            RH, RV = self.RH, self.RV
         else:
-            total_w = 1.32 * g
-            x0p = (Wp - total_w) * 0.5
-            y0 = top + (avail_h - 2.08 * g) * 0.5
-            kxp = x0p
-            self.place["BO"] = ((x0p + 0.32 * g) / asp, y0, sc)
-            self.place["DO"] = ((x0p + 0.32 * g) / asp, y0 + 1.06 * g, sc)
-            kx = kxp
-            ky = y0 + 0.08 * g
-            seal_x, seal_y = kx + (k - q) * 0.5, ky + 4.7 * k
-            comp = (x0p, y0, total_w, 2.08 * g)
-        ks = k / 109.0
-        yy = ky
-        for key in ("RA", "I", "O", "TSU", "TO"):
-            if key == "TSU":
-                # small tsu sits high and right in vertical writing
-                self.place[key] = ((kx + 0.11 * k) / asp, yy - 0.26 * k, ks)
-                yy += 0.72 * k
-            else:
-                self.place[key] = (kx / asp, yy, ks)
-                yy += 0.92 * k
-        self.seal_box = (seal_x / asp, seal_y, q / asp, q)  # px: x, y, w, h
-        cxp, cyp, cw, ch = comp
-        self.center = ((cxp + cw * 0.5) / asp, cyp + ch * 0.5)
-        if self.vertical:
-            self.impact = ((x0p + 0.82 * g) / asp, y0 + 1.03 * g)
-        else:
-            self.impact = ((x0p + 1.03 * g) / asp, y0 + 0.5 * g)
-        self.shard = max(0.05 * g, 3.0)
-        self.ring_r = 0.6 * min(ch, Wp * 0.9) if not self.vertical else 0.55 * cw * 1.6
-        self.ring_r = min(self.ring_r, 0.47 * avail_h, 0.47 * Wp)
+            RH = RV = self.RK
+        E = 0.0
+        if st.kanji and st.code in ENTRY:
+            E = 0.72 * RV
+            dxe, dye = (-0.42, -0.58) if st.code != "P" else (-0.15, -0.72)
+            x = np.r_[x[0] + dxe * E / asp, x]
+            y = np.r_[y[0] + dye * E, y]
+        Q, sl = _resample(np.stack([x * asp, y], 1), 1.2)
+        L = float(sl[-1])
+        r = _radius(st.code, sl, L, E, RH, RV, st.cfrac)
+        u = sl / max(L, 1e-6)
+        x, y = Q[:, 0] / asp, Q[:, 1]
+        S = Stroke()
+        S.R = RV
+        flick = st.code in FLICK
+        pad = 3.6 * RV if flick else 0.0
+        x0, y0, alpha, arr, vv = _rast(x, y, r, u, asp, self.w, self.h, pad)
+        S.x0, S.y0 = x0, y0
+        S.y1, S.x1 = y0 + alpha.shape[0], x0 + alpha.shape[1]
+        S.tx, S.ty, S.tr = x.astype(F32), y.astype(F32), r.astype(F32)
+        if not alpha.size:
+            S.ink = S.tarr = S.alpha = alpha
+            return S
+        seed = 1000 + i * 17
+        uu = np.clip(arr, 0.0, 1.0)
+        rmean = float(np.mean(r))
+        nh = int(np.clip(round(2.0 * rmean / 2.6), 1, 8))
+        hair = np.clip(((vv + 1.0) * 0.5 * nh).astype(np.int64), 0, nh - 1)
+        edge = np.abs((np.arange(nh) + 0.5) / nh * 2 - 1)
+        theta = (0.5 + 0.6 * rng.random(nh)) * (1.0 - 0.4 * edge)
+        dk = (0.18 + 0.5 * min(L / (30.0 * rmean + 1e-3), 1.0)) * (1.45 if st.code in SWEEP else 1.0)
+        dry = (INK_D0[i] + dk * uu ** 1.6) * (1.0 if st.kanji else 0.45)
+        streak = nz.value1(uu * L / 5.0 + hair * 13.71, seed=seed) - 0.5
+        gap = (dry + 0.4 * streak) > theta[hair]
+        ink = alpha * (0.94 + 0.05 * rng.random()) * np.where(gap, 0.3, 1.0)
+        if st.code in ("H", "V", "HZ", "D"):
+            ink = ink * (1.0 + 0.08 * _ss(0.85, 1.0, uu))
+        if flick and rng.random() < 0.85:
+            bh, bw = alpha.shape
+            gx = (np.arange(x0, x0 + bw, dtype=F32) + 0.5)[None, :]
+            gy = (np.arange(y0, y0 + bh, dtype=F32) + 0.5)[:, None]
+            k = min(4, len(x) - 1)
+            ddx, ddy = (x[-1] - x[-1 - k]) * asp, y[-1] - y[-1 - k]
+            dn = math.hypot(ddx, ddy) or 1.0
+            ddx, ddy = ddx / dn, ddy / dn
+            for _ in range(int(rng.integers(1, 4))):
+                dist = RV * (1.0 + 2.4 * rng.random())
+                sp = rng.normal(0.0, 0.35)
+                cdx = ddx * math.cos(sp) - ddy * math.sin(sp)
+                cdy = ddx * math.sin(sp) + ddy * math.cos(sp)
+                rr = max(RV * (0.18 + 0.3 * rng.random()), 0.7)
+                d2 = np.sqrt(((gx - x[-1] - cdx * dist / asp) * asp) ** 2 + (gy - y[-1] - cdy * dist) ** 2)
+                drop = np.clip(rr + 0.5 - d2, 0.0, 1.0) * 0.95
+                m = drop > 0
+                ink = np.where(m, np.maximum(ink, drop), ink)
+                alpha = np.maximum(alpha, drop)
+                arr = np.where(m & (arr > 8), 1.0, arr)
+        S.ink = ink.astype(F32)
+        S.alpha = alpha.astype(F32)
+        S.tarr = np.where(arr > 8, 9.0, _p_of_u(arr, st.code)).astype(F32)
+        return S
 
     # ------------------------------------------------------------------- seal
-    def _make_seal(self, rng):
-        x, y, sw, sh = self.seal_box
-        W = max(int(math.ceil(sw)) + 2, 4)
-        H = max(int(math.ceil(sh)) + 2, 4)
-        img = np.zeros((H, W), F32)
-        gy, gx = np.mgrid[0:H, 0:W].astype(F32) + 0.5
-        u = (gx - 1.0) / max(sw, 1)
-        v = (gy - 1.0) / max(sh, 1)
-        # rounded square with chewed edges
-        e = 0.06 + 0.035 * (nz.value2(gx * 0.7, gy * 0.7, seed=91) - 0.5)
-        inside = (u > e) & (u < 1 - e) & (v > e) & (v < 1 - e)
-        corner = np.minimum(np.minimum(u, 1 - u), np.minimum(v, 1 - v))
-        mottle = 0.80 + 0.2 * nz.value2(gx * 0.45, gy * 0.45, seed=92)
-        img[inside] = (0.95 * mottle)[inside]
-        img[(corner < 0.02)] = 0.0
-        # carve 力 (white-letter "hakubun" seal => dark lines in our negative)
-        carve = np.zeros((H, W), F32)
-        allx = np.concatenate([s.pts[:, 0] for s in SEAL_STROKES])
-        ally = np.concatenate([s.pts[:, 1] for s in SEAL_STROKES])
-        bx0, bx1, by0, by1 = allx.min(), allx.max(), ally.min(), ally.max()
-        span = max(bx1 - bx0, by1 - by0)
-        scale = 0.66 * min(sw * self.asp, sh) / span
-        ox = 1.0 + (sw - (bx1 - bx0) * scale / self.asp) * 0.5 - bx0 * scale / self.asp
-        oy = 1.0 + (sh - (by1 - by0) * scale) * 0.5 - by0 * scale
-        lw = max(0.085 * min(sw * self.asp, sh), 1.1)
-        for st in SEAL_STROKES:
-            pts = np.stack([ox + st.pts[:, 0] * scale / self.asp, oy + st.pts[:, 1] * scale], 1)
-            for d in np.linspace(-lw * 0.5, lw * 0.5, max(int(lw * 1.5), 2)):
-                rs.polyline(carve, pts + [d / self.asp * 0.7, d * 0.7], 1.0, mode="max", aa=False)
-        carve = rs.box_blur(carve, 1) > 0.18
-        img[carve & inside] = 0.0
-        # inner border line
-        border = (np.abs(corner - 0.13) < 0.028) & inside
-        img[border] *= 0.25
-        self.seal_img = img
-        self.seal_xy = (x - 1.0, y - 1.0)
+    def _seal(self, rng):
+        """Hakubun seal: a toner block with 力 carved out, built on the cell grid
+        so the carving maps to clean blank cells."""
+        asp, sx, sy = self.asp, self.sx, self.sy
+        X0, Y0, q = self.seal_box
+        qx0, qy0 = self.to_px(X0, Y0)
+        C = max(int(round(q * self.g / asp / sx)), 5)
+        Rr = max(int(round(q * self.g / sy)), 4)
+        cy, cx = np.mgrid[0:Rr, 0:C].astype(np.float64)
+        Wp, Hp = C * sx * asp, Rr * sy
+        allp = np.concatenate([st.pts for st in SEAL_DEFS])
+        b0, b1 = allp.min(0), allp.max(0)
+        span = max(b1[0] - b0[0], b1[1] - b0[1])
+        kx = 0.78 * (Wp - 2 * sx * asp) / (b1[0] - b0[0])
+        ky = 0.80 * (Hp - 2 * sy) / (b1[1] - b0[1])
+        offx = (Wp - (b1[0] - b0[0]) * kx) * 0.5
+        offy = (Hp - (b1[1] - b0[1]) * ky) * 0.5
+        hy = offy + (41.0 - b0[1]) * ky                    # 力's horizontal on a row centre
+        offy += (math.floor(hy / sy) + 0.5) * sy - hy
+        carve = np.zeros((Rr, C), bool)
+        for st in SEAL_DEFS:                               # cell-occupancy raster: 1-cell lines
+            ci = np.floor((offx + (st.pts[:, 0] - b0[0]) * kx) / (sx * asp)).astype(np.int64)
+            ri = np.floor((offy + (st.pts[:, 1] - b0[1]) * ky) / sy).astype(np.int64)
+            ok = (ci > 0) & (ci < C - 1) & (ri > 0) & (ri < Rr - 1)
+            carve[ri[ok], ci[ok]] = True
+        if Rr >= 9:
+            carve[:, 1:] |= carve[:, :-1]
+        field = 0.86 + 0.14 * nz.value2(cx * 0.7, cy * 0.7, seed=92)
+        edge = (cx == 0) | (cx == C - 1) | (cy == 0) | (cy == Rr - 1)
+        chew = edge & (nz.rand2(cx.astype(np.int64), cy.astype(np.int64), seed=93) < 0.25)
+        cells = np.where(carve, 0.03, field * np.where(chew, 0.45, 1.0))
+        cells[0, 0] = cells[0, -1] = cells[-1, 0] = cells[-1, -1] = 0.0
+        self.seal_img = np.repeat(np.repeat(cells, sy, 0), sx, 1).astype(F32)
+        sxi = int(round(qx0 / sx)) * sx
+        syi = int(round(qy0 / sy)) * sy
+        self.seal_xy = (sxi, syi)
+        self.seal_centre = (sxi + C * sx * 0.5, syi + Rr * sy * 0.5)
 
-    def _stamp_seal(self, lum, scale, dx=0.0, dy=0.0, alpha=1.0):
+    def stamp_seal(self, lum, scale, v=1.0):
         img = self.seal_img
         H, W = img.shape
-        sx, sy = self.seal_xy
-        cx = sx + W * 0.5 + dx
-        cy = sy + H * 0.5 + dy
+        sx0, sy0 = self.seal_xy
+        cx, cy = sx0 + W * 0.5, sy0 + H * 0.5
         hw, hh = W * 0.5 * scale, H * 0.5 * scale
-        x0 = max(int(math.floor(cx - hw)), 0)
-        x1 = min(int(math.ceil(cx + hw)), lum.shape[1])
-        y0 = max(int(math.floor(cy - hh)), 0)
-        y1 = min(int(math.ceil(cy + hh)), lum.shape[0])
+        x0, x1 = max(int(math.floor(cx - hw)), 0), min(int(math.ceil(cx + hw)), lum.shape[1])
+        y0, y1 = max(int(math.floor(cy - hh)), 0), min(int(math.ceil(cy + hh)), lum.shape[0])
         if x0 >= x1 or y0 >= y1:
             return
         xs = ((np.arange(x0, x1) + 0.5 - cx) / scale + W * 0.5).astype(np.int64)
         ys = ((np.arange(y0, y1) + 0.5 - cy) / scale + H * 0.5).astype(np.int64)
-        okx = (xs >= 0) & (xs < W)
-        oky = (ys >= 0) & (ys < H)
+        okx, oky = (xs >= 0) & (xs < W), (ys >= 0) & (ys < H)
         patch = np.zeros((y1 - y0, x1 - x0), F32)
         patch[np.ix_(oky, okx)] = img[np.ix_(ys[oky], xs[okx])]
         sub = lum[y0:y1, x0:x1]
-        m = patch > 0.02
-        sub[m] = sub[m] * (1 - alpha) + patch[m] * alpha
-        # the carved strokes cut through whatever was beneath
-        inside = np.zeros_like(m)
-        inside[np.ix_(oky, okx)] = True
-        cut = inside & ~m
-        sub[cut] *= (1 - alpha * 0.0)
-
-    # ----------------------------------------------------------------- harden
-    def _harden(self, img, rng):
-        b = rs.box_blur(img, 1)
-        hard = np.clip((b - 0.30) * 6.5, 0.0, 1.0)
-        n = nz.value2(*np.meshgrid(np.arange(img.shape[1]) * 0.9, np.arange(img.shape[0]) * 0.9), seed=55)
-        hard = hard * (0.84 + 0.16 * n)
-        pin = rng.random(img.shape) < 0.012
-        hard[pin] *= 0.15
-        return hard.astype(F32)
+        np.maximum(sub, patch * v, out=sub)
 
     # -------------------------------------------------------------- particles
-    def _particles(self, rng):
-        hard = self.hard
-        ys, xs = np.nonzero(hard > 0.42)
-        val = hard[ys, xs]
-        n = ys.size
-        if n > PARTICLE_CAP:
-            pick = rng.choice(n, PARTICLE_CAP, replace=False)
-            ys, xs, val = ys[pick], xs[pick], val[pick]
-            self.p_weight = n / PARTICLE_CAP
-        else:
-            self.p_weight = 1.0
-        hx = xs.astype(F32) + 0.5
-        hy = ys.astype(F32) + 0.5
+    def _particles(self):
+        R = _riot_canon(self.portrait)
+        self.R = R
         asp = self.asp
-        self.hx, self.hy, self.pv = hx, hy, val.astype(F32)
-        # shards = worley cells of the toner
-        _, _, cid = nz.worley2(hx * asp / self.shard, hy / self.shard, seed=7)
-        _, sid = np.unique(cid, return_inverse=True)
-        ns = int(sid.max()) + 1 if sid.size else 0
-        cnt = np.maximum(np.bincount(sid, minlength=ns), 1)
-        scx = (np.bincount(sid, weights=hx, minlength=ns) / cnt).astype(F32)
-        scy = (np.bincount(sid, weights=hy, minlength=ns) / cnt).astype(F32)
-        ix, iy = self.impact
-        dx = (scx - ix) * asp
-        dy = scy - iy
-        dn = np.sqrt(dx * dx + dy * dy) + 1e-3
-        spd = (0.55 + 0.9 * rng.random(ns)) * self.g * (0.7 + 0.5 * np.exp(-dn / self.g))
-        ang = rng.normal(0.0, 0.35, ns)
-        ux, uy = dx / dn, dy / dn
-        vx = (ux * np.cos(ang) - uy * np.sin(ang)) * spd
-        vy = (ux * np.sin(ang) + uy * np.cos(ang)) * spd - 0.25 * self.g * rng.random(ns)
-        self.sid = sid
-        self.scx, self.scy = scx, scy
-        self.svx, self.svy = vx.astype(F32), vy.astype(F32)
-        self.sw = (rng.normal(0.0, 1.0, ns) * 3.2).astype(F32)
-        # coherent turbulence: a few travelling waves over the home position
-        K = 5
-        th = rng.random(K) * TAU2
-        lam = self.g * (0.18 + 0.5 * rng.random(K))
-        self.wk = np.stack([np.cos(th) / lam * TAU2, np.sin(th) / lam * TAU2], 1).astype(F32)
-        self.wo = (0.6 + 1.4 * rng.random(K)).astype(F32)
-        self.wp = (rng.random(K) * TAU2).astype(F32)
-        self.wa = (self.g * (0.05 + 0.08 * rng.random(K))).astype(F32)
-        # ensō ring targets: rank by angle around the centre
-        cx, cy = self.center
-        hang = np.arctan2(hy - cy, (hx - cx) * asp)
-        order = np.argsort(hang, kind="stable")
-        rank = np.empty(hx.size, np.int64)
-        rank[order] = np.arange(hx.size)
-        frac = (rank + 0.5) / max(hx.size, 1)
-        gap = 0.42  # radians of open gap
-        start = -math.pi * 0.62  # the brush lands at ~10 o'clock... sweeps clockwise on screen
-        self.ring_phi = (start + frac * (TAU2 - gap)).astype(F32)
-        thick = self.g * (0.12 * (1.0 - 0.55 * frac) + 0.025)
-        rr = rng.random(hx.size)
-        self.ring_off = ((rr - 0.5) * thick).astype(F32)
-        # dry tail: bristle streaks thin out the end of the ring
-        hairs = np.floor(rr * 8).astype(np.int64)
-        hth = rng.random(8)
-        dry = np.clip((frac - 0.55) / 0.45, 0, 1)
-        self.ring_b = np.where(dry * 1.25 > hth[hairs] + 0.1 * rng.random(hx.size), 0.0, 1.0).astype(F32)
-        self.ring_frac = frac.astype(F32)
-        self.p_rand = rng.random(hx.size).astype(F32)
-        # spatter droplets for the shatter burst
-        nd = 90
-        a = rng.random(nd) * TAU2
-        self.drop_dir = np.stack([np.cos(a), np.sin(a)], 1).astype(F32)
-        self.drop_spd = (self.g * (0.6 + 1.8 * rng.random(nd))).astype(F32)
-        self.drop_r = (self.g * (0.004 + 0.012 * rng.random(nd))).astype(F32)
+        j, u, v = R["j"], R["u"], R["v"]
+        hx = np.empty(R["n"], F32)
+        hy = np.empty(R["n"], F32)
+        for i, S in enumerate(self.strokes):
+            m = j == i
+            if not m.any():
+                continue
+            n = S.tx.size
+            if n < 2:
+                hx[m], hy[m] = self.to_px(R["X0"][m], R["Y0"][m])
+                continue
+            k = u[m] * (n - 1)
+            i0 = np.minimum(k.astype(np.int64), n - 2)
+            f = k - i0
+            x = S.tx[i0] + (S.tx[i0 + 1] - S.tx[i0]) * f
+            y = S.ty[i0] + (S.ty[i0 + 1] - S.ty[i0]) * f
+            r = S.tr[i0] + (S.tr[i0 + 1] - S.tr[i0]) * f
+            tx = (S.tx[i0 + 1] - S.tx[i0]) * asp
+            ty = S.ty[i0 + 1] - S.ty[i0]
+            tn = np.hypot(tx, ty) + 1e-6
+            off = v[m] * r * 0.85
+            hx[m] = x - ty / tn * off / asp
+            hy[m] = y + tx / tn * off
+        m = j == NS
+        hx[m], hy[m] = self.to_px(R["X0"][m], R["Y0"][m])
+        self.hx, self.hy = hx, hy
+        x0, y0 = self.to_px(R["X0"], R["Y0"])
+        self.dhx = (hx - x0).astype(F32)
+        self.dhy = (hy - y0).astype(F32)
+        lit = float((self.hard > 0.45).sum())
+        self.pw = max(lit / R["n"], 0.6)
+        # return delay: stroke order (kanji, kana, then the seal)
+        self.delay = (np.minimum(j, NS) / NS * 1.7).astype(F32)
 
 
 _CACHE = {}
 
 
-def _assets(w, h, asp, sy, seed):
-    key = (w, h, round(asp, 4), sy, seed)
+def _assets(w, h, asp, sx, sy, seed):
+    key = (w, h, round(asp, 4), sx, sy, seed)
     a = _CACHE.get(key)
     if a is None:
-        if len(_CACHE) > 3:
+        if len(_CACHE) > 2:
             _CACHE.clear()
-        a = Assets(w, h, asp, sy, seed)
+        a = Assets(w, h, asp, sx, sy, seed)
         _CACHE[key] = a
     return a
-
-
-def _copy_front(tau):
-    """Scan-bar position (page fraction) during the scheduled copy pass --
-    the same law as engine.xerox.Copier.update so both bars coincide."""
-    p = min(max((tau - T_COPY) / T_COPY_DUR, 0.0), 1.0)
-    e = p * p * (3 - 2 * p) * 0.35 + p * 0.65
-    return -0.12 + 1.24 * e
 
 
 # ---------------------------------------------------------------------------
@@ -623,223 +863,238 @@ class Plate(Scene):
     PLATE = "IV"
     TITLE = "BODO"
     SUBTITLE = "riot, in japanese"
-    DURATION = 40.0
+    DURATION = CYCLE
     SX, SY = 2, 4
-    XEROX = {"scan_period": 21.0, "vignette": 0.22, "scan_dur": T_COPY_DUR}
+    XEROX = {"vignette": 0.22, "grain": 0.045}
 
     def __init__(self, seed=0):
         super().__init__(seed)
         self.A = None
         self._canvas = None
-        self._canvas_n = 0
-        self._canvas_cycle = -1
-        self._forced = False
-        self._copier = None
+        self._cn = 0
+        self._ccyc = -1
 
     def setup(self, f):
-        self.A = _assets(f.w, f.h, f.aspect, f.sy, self.seed)
+        self.A = _assets(f.w, f.h, f.aspect, f.sx, f.sy, self.seed)
         self._canvas = np.zeros((f.h, f.w), F32)
-        self._canvas_n = 0
-        self._canvas_cycle = -1
+        self._cn = 0
+        self._ccyc = -1
 
     def reset(self):
-        self._canvas_n = 0
-        self._canvas_cycle = -1
-        if self._forced and self._copier is not None:
-            self._copier.force_bar(None)
-        self._forced = False
+        self._cn = 0
+        self._ccyc = -1
 
-    # -------------------------------------------------------------- helpers
-    def _strokes_canvas(self, tau, cyc):
-        """Max-composite of all strokes finished by ``tau`` (incremental)."""
+    # ------------------------------------------------------------ writing
+    def _done_canvas(self, tau, cyc, upto=None):
         A = self.A
-        n_done = int(np.searchsorted(SCHED[:, 1], tau, side="right"))
-        if cyc != self._canvas_cycle or n_done < self._canvas_n:
+        n = int(np.searchsorted(SCHED[:, 1], tau, side="right")) if upto is None else upto
+        if cyc != self._ccyc or n < self._cn:
             self._canvas.fill(0.0)
-            self._canvas_n = 0
-            self._canvas_cycle = cyc
-        while self._canvas_n < n_done:
-            R = A.rasters[self._canvas_n]
-            if R.ink.size:
-                sub = self._canvas[R.y0:R.y1, R.x0:R.x1]
-                np.maximum(sub, R.ink, out=sub)
-            self._canvas_n += 1
-        return n_done
+            self._cn = 0
+            self._ccyc = cyc
+        while self._cn < n:
+            S = A.strokes[self._cn]
+            if S.ink.size:
+                sub = self._canvas[S.y0:S.y1, S.x0:S.x1]
+                np.maximum(sub, S.ink, out=sub)
+            self._cn += 1
+        return n
 
     def _write(self, lum, tau, cyc):
         A = self.A
-        n_done = self._strokes_canvas(tau, cyc)
+        n = self._done_canvas(tau, cyc)
         lum[:] = self._canvas
-        # wet sheen on the freshest strokes, and the stroke being written
-        k_cur = n_done if (n_done < len(STROKES) and SCHED[n_done, 0] <= tau) else None
-        lo = max(n_done - 2, 0)
-        hi = n_done + (1 if k_cur is not None else 0)
-        for k in range(lo, hi):
-            R = A.rasters[k]
-            if not R.ink.size:
+        cur = n if (n < NS and SCHED[n, 0] <= tau) else None
+        for k in range(max(n - 2, 0), n + (1 if cur is not None else 0)):
+            S = A.strokes[k]
+            if not S.ink.size:
                 continue
             t0, t1 = SCHED[k]
-            sub = lum[R.y0:R.y1, R.x0:R.x1]
-            dep = t0 + _stroke_u_inv(R.arr, STROKES[k].code) * (t1 - t0)
+            sub = lum[S.y0:S.y1, S.x0:S.x1]
+            dep = t0 + S.tarr * (t1 - t0)
+            if k == cur:
+                p = (tau - t0) / max(t1 - t0, 1e-6)
+                np.maximum(sub, np.where(S.tarr <= p, S.ink, 0.0), out=sub)
             age = tau - dep
-            if k == k_cur:
-                u = _stroke_u(tau, t0, t1, STROKES[k].code)
-                m = R.arr <= u
-                # round brush cap at the tip
-                tx, ty, tr = _tip(R, u)
-                gy = (np.arange(R.y0, R.y1, dtype=F32) + 0.5)[:, None]
-                gx = (np.arange(R.x0, R.x1, dtype=F32) + 0.5)[None, :]
-                cap = (((gx - tx) * A.asp) ** 2 + (gy - ty) ** 2) <= (tr + 0.5) ** 2
-                m = m | (cap & (R.alpha > 0))
-                ink = np.where(m, R.ink, 0.0)
-                np.maximum(sub, ink, out=sub)
-            wet = np.where((age >= 0) & (R.arr < 8), np.exp(-np.maximum(age, 0) / 0.85), 0.0)
-            sub += (0.16 * wet * R.alpha).astype(F32)
-        # brush tip glint (or the lifted brush travelling to the next stroke)
-        if k_cur is not None:
-            R = A.rasters[k_cur]
-            u = _stroke_u(tau, SCHED[k_cur, 0], SCHED[k_cur, 1], STROKES[k_cur].code)
-            tx, ty, tr = _tip(R, u)
-            rs.glow(lum, tx, ty, max(tr * 0.9, 1.2), 0.45, aspect=A.asp)
-            rs.disc(lum, tx, ty, max(tr * 0.45, 0.8), 1.1, soft=1.0, aspect=A.asp)
-        elif 0 < n_done < len(STROKES) and tau > T_WRITE0:
-            Rp, Rn = A.rasters[n_done - 1], A.rasters[n_done]
-            t_prev, t_next = SCHED[n_done - 1, 1], SCHED[n_done, 0]
-            p = (tau - t_prev) / max(t_next - t_prev, 1e-3)
-            if Rp.tip_x.size and Rn.tip_x.size:
-                x = Rp.tip_x[-1] + (Rn.tip_x[0] - Rp.tip_x[-1]) * p
-                y = Rp.tip_y[-1] + (Rn.tip_y[0] - Rp.tip_y[-1]) * p - math.sin(math.pi * p) * A.g * 0.06
-                rs.glow(lum, x, y, 1.6, 0.22, aspect=A.asp)
-        return n_done
+            sub += (0.3 * np.exp(-np.maximum(age, 0.0) / 0.7) * (age >= 0) * S.alpha).astype(F32)
+        if cur is not None:
+            S = A.strokes[cur]
+            p = (tau - SCHED[cur, 0]) / max(SCHED[cur, 1] - SCHED[cur, 0], 1e-6)
+            self._brush(lum, S, _u_of_p(p, STROKES[cur].code), True)
+        elif 0 < n < NS:
+            Sp, Sn = A.strokes[n - 1], A.strokes[n]
+            tp, tn = SCHED[n - 1, 1], SCHED[n, 0]
+            q = (tau - tp) / max(tn - tp, 1e-3)
+            if Sp.tx.size and Sn.tx.size and q < 1.0:
+                x = Sp.tx[-1] + (Sn.tx[0] - Sp.tx[-1]) * q
+                y = Sp.ty[-1] + (Sn.ty[0] - Sp.ty[-1]) * q - math.sin(math.pi * q) * A.g * 0.05
+                self._brush_at(lum, x, y, A.RV * 0.6, 0.0, lifted=math.sin(math.pi * q))
 
-    def _bar_harden(self, lum, f):
-        """Under the copier lamp, soft brush ink reads as hard toner."""
+    def _brush(self, lum, S, u, down):
+        n = S.tx.size
+        if n < 2:
+            return
+        k = min(max(u, 0.0), 1.0) * (n - 1)
+        i0 = min(int(k), n - 2)
+        f = k - i0
+        x = float(S.tx[i0] + (S.tx[i0 + 1] - S.tx[i0]) * f)
+        y = float(S.ty[i0] + (S.ty[i0 + 1] - S.ty[i0]) * f)
+        r = float(S.tr[i0] + (S.tr[i0 + 1] - S.tr[i0]) * f)
+        mdx = float(S.tx[i0 + 1] - S.tx[i0]) * self.A.asp
+        mdy = float(S.ty[i0 + 1] - S.ty[i0])
+        mn = math.hypot(mdx, mdy) or 1.0
+        self._brush_at(lum, x, y, r, mdx / mn, lifted=0.0)
+
+    def _brush_at(self, lum, x, y, r, mdx, lifted):
+        """The brush: wet glint at the tip, hair bundle and shaft rising from it."""
+        A = self.A
+        asp = A.asp
+        lift = lifted * A.g * 0.06
+        rs.glow(lum, x, y - lift, max(r * 1.1, 1.5), 0.32 * (1.0 - 0.6 * lifted), aspect=asp)
+        lean = 0.62 - 0.12 * mdx        # the handle leans up-right, clear of the wet stroke
+        n = 7
+        hl = A.g * 0.075
+        for i in range(n):
+            t = i / (n - 1)
+            rr = max(r * (0.45 + 0.75 * math.sin(math.pi * min(t * 1.15, 1.0))), 0.8)
+            cx = x + lean * t * hl / asp
+            cy = y - lift - t * hl
+            rs.disc(lum, cx, cy, rr * (1.0 - 0.35 * t), 1.15 - 0.2 * t, soft=1.0, aspect=asp)
+        sx0 = x + lean * hl / asp
+        sy0 = y - lift - hl
+        Ls = A.g * 0.26
+        rs.lines(lum, sx0, sy0, sx0 + lean * 0.6 * Ls / asp, sy0 - Ls, 1.0, mode="max", width=2)
+
+    # ------------------------------------------------------------ the lamp
+    def _lamp(self, lum, f, tau, labels=True):
+        """Light-table: under the scan bar the model sheet shows through."""
         b = f.bar
-        if b is None or not b.active:
+        if b is None or not b.active or b.strength <= 0.05:
             return
-        u = (np.arange(lum.shape[1], dtype=F32) + 0.5) / lum.shape[1]
-        core, _ = b.profiles(u)
-        cols = np.nonzero(core > 0.05)[0]
-        if cols.size == 0:
-            return
-        c0, c1 = cols[0], cols[-1] + 1
-        sub = lum[:, c0:c1]
-        hard = np.clip((sub - 0.3) * 6.5, 0.0, 1.0)
-        wgt = np.clip(core[c0:c1] / max(b.strength, 1e-3), 0, 1)[None, :]
-        lum[:, c0:c1] = sub + (hard - sub) * wgt
-
-    # ----------------------------------------------------------------- riot
-    def _riot(self, lum, tau):
         A = self.A
+        w = lum.shape[1]
+        u = (np.arange(w, dtype=F32) + 0.5) / w
+        core, halo = b.profiles(u)
+        prof = (core + 0.35 * halo) / max(b.strength, 1e-3)
+        cols = np.nonzero(prof > 0.04)[0]
+        if cols.size:
+            c0, c1 = cols[0], cols[-1] + 1
+            sub = lum[:, c0:c1]
+            np.maximum(sub, A.tehon[:, c0:c1] * np.minimum(prof[None, c0:c1] * 3.0, 2.2), out=sub)
+        if labels:
+            for (c, r, s, uc) in A.labels:
+                d = abs(uc - b.x) / max(b.width, 1e-3)
+                if d < 2.6:
+                    f.text(c + 1, r, " %s " % s, ink=float(1.0 - 0.25 * d / 2.6), align="right",
+                           transparent=False)
+
+    # ------------------------------------------------------------ the riot
+    def _riot_xy(self, uu):
+        """Particle pixel positions at riot time ``uu`` (seconds after the shatter)."""
+        A, R = self.A, self.A.R
+        KF = R["KF"]
+        k = min(max(uu, 0.0), U_FLOW - 1e-3) * FLOW_HZ
+        i0 = min(int(k), KF.shape[0] - 2)
+        fr = k - i0
+        X = KF[i0, 0] + (KF[i0 + 1, 0] - KF[i0, 0]) * fr
+        Y = KF[i0, 1] + (KF[i0 + 1, 1] - KF[i0, 1]) * fr
+        wr = _sf(U_RING0, U_RING1, uu)
+        if wr > 0:
+            cx, cy = R["centre"]
+            phi = R["phi"] + 0.32 * max(uu - U_RING0, 0.0)
+            rad = R["ring_r"] + R["roff"]
+            dX, dY = X - cx, Y - cy
+            rho = np.sqrt(dX * dX + dY * dY)
+            ang = np.arctan2(dY, dX)
+            d = (phi - ang + math.pi) % TAU - math.pi
+            ang = ang + d * wr
+            rho = rho + (rad - rho) * wr
+            X = cx + rho * np.cos(ang)
+            Y = cy + rho * np.sin(ang)
+        x, y = A.to_px(X, Y)
+        e = 1.0 - _sf(0.0, 0.7, uu)
+        if e > 0:
+            x = x + A.dhx * e
+            y = y + A.dhy * e
+        return x, y, wr
+
+    def _riot(self, lum, f, tau):
+        A, R = self.A, self.A.R
         asp = A.asp
-        u = tau - T_SHATTER
-        x, y = self._riot_pos(u)
-        # reassembly: everything eases home
+        uu = tau - T_SHATTER
+        x, y, wr = self._riot_xy(uu)
+        xp, yp, _ = self._riot_xy(uu - 0.06)
+        landed = None
         if tau > T_RETURN0:
-            e = float(ease_in_out((tau - T_RETURN0) / (T_RETURN1 - T_RETURN0)))
-            x = x + (A.hx - x) * e
-            y = y + (A.hy - y) * e
-        else:
-            e = 0.0
-        wR = float(_ss(3.2, 5.6, u)) * (1.0 - e)
-        b = A.pv * (1.0 - wR * (1.0 - A.ring_b))
+            q = np.clip((tau - T_RETURN0 - A.delay) / 0.6, 0.0, 1.0)
+            e = q * q * (3 - 2 * q)
+            qp = np.clip((tau - 0.06 - T_RETURN0 - A.delay) / 0.6, 0.0, 1.0)
+            ep = qp * qp * (3 - 2 * qp)
+            arc = np.sin(np.pi * e) * A.g * 0.12 * (R["rnd"] - 0.5)
+            x = x + (A.hx - x) * e + arc / asp
+            y = y + (A.hy - y) * e - np.abs(arc) * 0.5
+            xp = xp + (A.hx - xp) * ep
+            yp = yp + (A.hy - yp) * ep
+            landed = q >= 1.0
+        b = np.where(R["rb"] > 0, 1.0, 1.0 - wr).astype(F32) * A.pw
+        # light pressure of the scan bar
+        bar = f.bar
+        if bar is not None and bar.active and bar.strength > 0.05:
+            up = x / A.w
+            d = bar.x - up
+            push = np.where(d > -0.01, np.exp(-np.maximum(d, 0.0) / 0.07), 0.0) * (0.05 * A.w * bar.strength)
+            x = x + push
+            xp = xp + push * 0.6
+            b = b * (1.0 + 1.5 * np.exp(-((up - bar.x) / 0.04) ** 2))
+        if landed is not None:
+            b = np.where(landed, 0.0, b)
         acc = np.zeros(lum.shape, F32)
-        rs.splat(acc, x, y, b * A.p_weight, mode="add")
-        # motion streaks for a third of the toner
-        if 0.15 < u and e < 0.95:
+        rs.splat(acc, x, y, b, mode="add")
+        if uu > 0.08:
             sel = slice(0, None, 3)
-            x2, y2 = self._riot_pos(u - 0.045)
-            if tau > T_RETURN0:
-                ep = float(ease_in_out((tau - 0.045 - T_RETURN0) / (T_RETURN1 - T_RETURN0)))
-                x2 = x2 + (A.hx - x2) * ep
-                y2 = y2 + (A.hy - y2) * ep
-            rs.lines(acc, x2[sel], y2[sel], x[sel], y[sel], 0.55 * b[sel], mode="add", aa=False)
-        lum += 1.0 - np.exp(-1.7 * acc)
-        # shockwave ring + ink burst right after the shatter
-        if 0.0 <= u < 1.0:
+            rs.lines(acc, xp[sel], yp[sel], x[sel], y[sel], (0.5 * b[sel]).astype(F32), mode="add", aa=False)
+        lum += 1.0 - np.exp(-1.6 * acc)
+        if landed is not None:      # strokes that are home again are drawn from the hard copy
+            js = R["j"]
+            done = np.ones(NS + 1, bool)
+            np.logical_and.at(done, js, landed)
+            fl = np.clip(tau - T_RETURN0 - np.arange(NS + 1) / NS * 1.7 - 0.6, 0.0, 9.0)
+            for i in np.nonzero(done)[0]:
+                P = A.patch[i]
+                if P is not None:
+                    y0, y1, x0, x1, img = P
+                    sub = lum[y0:y1, x0:x1]
+                    np.maximum(sub, img * (1.0 + 0.6 * math.exp(-fl[i] * 6.0)), out=sub)
+        # shockwave + ink burst at the shatter
+        if 0.0 <= uu < 1.0:
             ix, iy = A.impact
-            rad = A.g * (0.08 + 1.6 * u ** 0.7)
-            th = np.linspace(0, TAU2, 160)
+            rad = A.g * (0.06 + 1.4 * uu ** 0.7)
+            th = np.linspace(0, TAU, 180)
             rs.polyline(lum, np.stack([ix + np.cos(th) * rad / asp, iy + np.sin(th) * rad], 1),
-                        0.9 * (1.0 - u) ** 1.5, closed=True, mode="max")
-            k = (1 - math.exp(-2.6 * u)) / 2.6
-            dx = A.drop_dir[:, 0] * A.drop_spd * k
-            dy = A.drop_dir[:, 1] * A.drop_spd * k + 0.5 * A.g * 0.6 * u * u
-            for i in range(0, len(dx), 2):
-                rs.disc(lum, ix + dx[i] / asp, iy + dy[i], float(A.drop_r[i]) * (1.2 - 0.6 * u), 0.95,
-                        aspect=asp)
-        return e
+                        0.9 * (1.0 - uu) ** 1.5, closed=True, mode="max")
+            rs.disc(lum, ix, iy, A.g * 0.05 * (1.0 - uu), 1.3 * (1.0 - uu), soft=2.0, aspect=asp)
 
-    def _riot_pos(self, u):
-        A = self.A
-        asp = A.asp
-        u = max(u, 0.0)
-        sid = A.sid
-        # phase A -- rigid shards explode and spin
-        k = (1.0 - math.exp(-2.3 * u)) / 2.3
-        ka = (1.0 - math.exp(-1.6 * u)) / 1.6
-        cx = A.scx[sid] + A.svx[sid] / asp * k
-        cy = A.scy[sid] + A.svy[sid] * k
-        ang = A.sw[sid] * ka
-        ca, sa = np.cos(ang), np.sin(ang)
-        rx = (A.hx - A.scx[sid]) * asp
-        ry = A.hy - A.scy[sid]
-        ax = cx + (ca * rx - sa * ry) / asp
-        ay = cy + (sa * rx + ca * ry)
-        wB = float(_ss(0.7, 2.4, u))
-        if wB <= 0.0:
-            return ax, ay
-        # phase B -- vortex: differential rotation + coherent turbulence
-        Cx, Cy = A.center
-        X = (ax - Cx) * asp
-        Y = ay - Cy
-        rho = np.sqrt(X * X + Y * Y) + 1e-3
-        phi = np.arctan2(Y, X)
-        spin = 2.4 * max(u - 0.6, 0.0) ** 1.25
-        phi2 = phi + spin * np.sqrt(A.g * 0.5 / (rho + A.g * 0.5))
-        tx = np.zeros_like(rho)
-        ty = np.zeros_like(rho)
-        amp = float(_ss(0.3, 2.0, u)) * (1.0 + 0.6 * math.sin(u * 1.7))
-        for i in range(len(A.wo)):
-            arg = A.wk[i, 0] * A.hx * asp + A.wk[i, 1] * A.hy + A.wo[i] * u * 2.2 + A.wp[i]
-            sarg = np.sin(arg)
-            tx += A.wa[i] * sarg * (-A.wk[i, 1])
-            ty += A.wa[i] * np.cos(arg + 0.7) * A.wk[i, 0]
-        g = A.g
-        tx *= amp * g * 0.08
-        ty *= amp * g * 0.08
-        # phase C -- organise into the enso ring
-        wR = float(_ss(3.2, 5.6, u))
-        ring_spin = 0.55 * max(u - 3.2, 0.0)
-        phiR = A.ring_phi + ring_spin
-        d = (phiR - phi2 + math.pi) % TAU2 - math.pi
-        phif = phi2 + d * wR
-        rhof = rho + ((A.ring_r + A.ring_off) - rho) * wR
-        damp = 1.0 - 0.75 * wR
-        bx = Cx + (rhof * np.cos(phif) + tx * damp) / asp
-        by = Cy + rhof * np.sin(phif) + ty * damp
-        return ax + (bx - ax) * wB, ay + (by - ay) * wB
-
-    def _bar_push(self, lum_x_shift, f):
-        return lum_x_shift
-
-    # ---------------------------------------------------------------- decay
+    # ------------------------------------------------------------ decay
     def _decay(self, lum, f, tau):
         A = self.A
         p = (tau - T_DECAY0) / (T_DECAY1 - T_DECAY0)
         steps = 6
         gen = min(int(p * steps), steps - 1)
         local = p * steps - gen
-        img = A.hard
-        if gen >= 1:
-            img = rs.box_blur(img, 1) if gen < 4 else img
+        img = A.hard if gen < 1 else rs.box_blur(A.hard, 1)
         thr = 0.06 + 0.15 * gen + 0.03 * gen * gen
-        keep = A.noise_blob > thr * (0.85 + 0.3 * A.noise_fine)
-        out = np.where(keep, np.clip((img - 0.25) * (2.5 + gen), 0, 1), 0.0)
-        out = rs.shift(out.astype(F32), gen // 2, 0)
-        fade = 1.0 - _ss(0.86, 1.0, p)
+        keep = A.blob > thr * (0.85 + 0.3 * A.fine)
+        out = np.where(keep, np.clip((img - 0.25) * (2.5 + gen), 0, 1), 0.0).astype(F32)
+        out = rs.shift(out, gen // 2, 0)
+        fade = 1.0 - _sf(0.86, 1.0, p)
         flash = 0.35 * math.exp(-local * 9.0) if gen > 0 else 0.0
         lum += out * fade * (1.0 + flash)
+        b = f.bar
+        if b is not None and b.active and b.strength > 0.05:   # the lamp re-reads the master
+            u = (np.arange(lum.shape[1], dtype=F32) + 0.5) / lum.shape[1]
+            core, _ = b.profiles(u)
+            wgt = np.clip(core / max(b.strength, 1e-3) * 1.3, 0, 1)[None, :]
+            np.maximum(lum, A.hard * wgt * 0.9, out=lum)
         f.fx["grain"] = 0.05 + 0.05 * gen
         f.fx["dropout"] = 0.012 + 0.03 * gen
         if gen >= 3:
@@ -847,144 +1102,93 @@ class Plate(Scene):
         if gen >= 1:
             f.fx["jitter"] = 2.0 + gen
 
-    # ---------------------------------------------------------------- shake
+    # ------------------------------------------------------------ misc
     @staticmethod
     def _shake(tau):
         amp = 0.0
-        for t0, a, k in ((T_SEAL, 3.0, 5.0), (T_SHATTER, 6.0, 3.0), (T_RETURN1, 4.5, 5.5)):
+        for t0, a, k in ((T_SEAL, 3.5, 6.0), (T_SHATTER, 6.0, 3.0), (T_RETURN1 - 0.05, 4.0, 6.0)):
             if tau >= t0:
                 amp += a * math.exp(-(tau - t0) * k)
-        if T_HOLD < tau < T_SHATTER:
-            amp += 1.6 * float(_ss(T_HOLD, T_SHATTER, tau))
-        if T_SHATTER < tau < T_RETURN0:
-            amp += 0.8
+        if T_TENSE < tau < T_SHATTER:
+            amp += 1.8 * _sf(T_TENSE, T_SHATTER, tau)
         if amp < 0.35:
             return 0, 0
         fr = int(tau * 30)
-        dx = (nz.rand2(fr, 1, 77) - 0.5) * 2 * amp
-        dy = (nz.rand2(fr, 2, 77) - 0.5) * 2 * amp * 0.6
-        return int(round(float(dx))), int(round(float(dy)))
+        dx = (float(nz.rand2(fr, 1, 77)) - 0.5) * 2 * amp
+        dy = (float(nz.rand2(fr, 2, 77)) - 0.5) * 1.2 * amp
+        return int(round(dx)), int(round(dy))
 
-    # --------------------------------------------------------------- render
+    def _seal_spatter(self, lum, uu):
+        A = self.A
+        cx, cy = A.seal_centre
+        q = SEAL_Q * A.g
+        rng = np.random.default_rng(1234)
+        n = 16
+        a = rng.random(n) * TAU
+        dist = (0.55 + 0.9 * rng.random(n)) * q * (0.4 + 0.6 * min(uu / 0.1, 1.0))
+        rr = (0.5 + 1.2 * rng.random(n)) * max(A.g / 140.0, 0.7)
+        for i in range(n):
+            rs.disc(lum, cx + math.cos(a[i]) * dist[i] / A.asp, cy + math.sin(a[i]) * dist[i] * 0.8,
+                    float(rr[i]), 0.9 * (1.0 - uu / 0.7), aspect=A.asp)
+
+    def _flakes(self, lum, tau):
+        A = self.A
+        p = _sf(T_TENSE, T_SHATTER, tau)
+        n = A.hx.size
+        k = int(30 + 330 * p)
+        sel = slice(0, min(k * 13, n), 13)
+        r = A.R["rnd"][sel]
+        life = (tau * (0.6 + r) + r * 13.0) % 1.0
+        x = A.hx[sel] + (np.sin(r * 40 + tau * 3) * 2.0 + life * 6.0 * (r - 0.5)) / A.asp
+        y = A.hy[sel] - life * A.g * 0.12 * (0.5 + r)
+        rs.splat(lum, x, y, (1.0 - life) * 0.9 * p, mode="max")
+
+    # ------------------------------------------------------------ render
     def render(self, f, t):
         A = self.A
-        self._copier = f.copier
         cyc = int(t // CYCLE)
         tau = t - cyc * CYCLE
         lum = f.lum
-        if tau < T_SEAL:
-            if tau >= T_WRITE0:
-                self._write(lum, tau, cyc)
+        if tau < T_WRITE0 or tau >= T_DECAY1:
+            self._lamp(lum, f, tau, labels=False)
+        elif tau < T_SEAL - 0.16:
+            self._write(lum, tau, cyc)
+            self._lamp(lum, f, tau)
         elif tau < T_SHATTER:
-            self._strokes_canvas(tau, cyc)
-            if tau < T_COPY:
+            self._done_canvas(tau, cyc, NS)
+            us = tau - T_SEAL
+            if us < 0.0:              # the seal hovers, out of focus, then drops
                 lum[:] = A.strokes_soft
-                p = (tau - T_SEAL) / 0.18
-                scale = 1.0 + 0.45 * (1.0 - min(p, 1.0)) ** 2 if p < 1 else 1.0
-                A._stamp_seal(lum, scale)
-                if tau < T_SEAL + 0.6:
-                    self._seal_spatter(lum, tau - T_SEAL)
+                A.stamp_seal(lum, 1.0 + 0.6 * (-us / 0.16) ** 2, 0.35)
             else:
-                front = _copy_front(tau) * f.w if tau < T_HOLD else f.w + 1
-                cols = np.arange(f.w)[None, :] < front
-                lum[:] = np.where(cols, A.hard, A.soft)
-                if tau >= T_HOLD:
-                    self._pressure(lum, f, tau)
-                if tau >= T_CRACK:
+                R0 = (us - 0.04) / 0.5 * A.g * 2.4
+                if R0 < A.g * 2.4:
+                    m = A.seal_dist < R0
+                    lum[:] = np.where(m, A.hard, A.soft)
+                    if R0 > 0:
+                        ring = np.abs(A.seal_dist - R0) < 2.0
+                        lum[ring & (A.soft > 0.2)] *= 1.6
+                else:
+                    lum[:] = A.hard
+                if us < 0.7:
+                    self._seal_spatter(lum, us)
+                    lum += A.hard * (0.5 * math.exp(-us * 9.0))
+                if tau > T_TENSE:
+                    self._flakes(lum, tau)
+                    f.fx["jitter"] = 1.0 + 4.0 * _sf(T_TENSE, T_SHATTER, tau)
+                if tau > T_CRACK:
                     pr = (tau - T_CRACK) / (T_SHATTER - T_CRACK)
-                    reach = A.g * 2.2 * pr ** 0.8
-                    cut = A.crack_line & (A.crack_dist < reach)
-                    lum[cut] = 0.0
-                    rs.glow(lum, A.impact[0], A.impact[1], A.g * 0.05 * (1 + pr), 0.6 * pr, aspect=A.asp)
-        elif tau < T_RETURN1 + 0.05:
-            e = self._riot(lum, tau)
-            if e > 0.85:
-                w = (e - 0.85) / 0.15
-                lum[:] = lum * (1 - w) + A.hard * w
-            f.fx["jitter"] = 4.0
+                    lum[A.crack & (A.crack_dist < A.g * 2.4 * pr ** 0.8)] = 0.0
+                    rs.glow(lum, A.impact[0], A.impact[1], A.g * 0.05 * (1 + pr), 0.7 * pr, aspect=A.asp)
+            self._lamp(lum, f, tau)
+        elif tau < T_RETURN1 + 0.02:
+            self._riot(lum, f, tau)
+            f.fx["jitter"] = 3.0
         elif tau < T_DECAY0:
-            lum += A.hard
-            fl = math.exp(-(tau - T_RETURN1) * 7.0)
-            lum += 0.5 * fl * A.hard
-        elif tau < T_DECAY1:
+            lum += A.hard * (1.0 + 0.7 * math.exp(-(tau - T_RETURN1) * 6.0))
+            self._lamp(lum, f, tau, labels=False)
+        else:
             self._decay(lum, f, tau)
-        # every scan pass: soft ink reads as hard toner under the lamp
-        if tau < T_COPY:
-            self._bar_harden(lum, f)
-        self._drive_copy_bar(f, tau)
         dx, dy = self._shake(tau)
         if dx or dy:
             lum[:] = rs.shift(lum, dx, dy)
-        if T_HOLD < tau < T_RETURN0:
-            f.fx.setdefault("jitter", 1.0 + 4.0 * float(_ss(T_HOLD, T_SHATTER, tau)))
-
-    def _drive_copy_bar(self, f, tau):
-        cp = f.copier
-        if cp is None:
-            return
-        if T_COPY <= tau < T_HOLD + 0.05:
-            if not self._forced:
-                cp.scan_now(T_COPY_DUR)
-                self._forced = True
-            cp.force_bar(_copy_front(tau))
-        elif self._forced:
-            cp.force_bar(None)
-            self._forced = False
-
-    def _seal_spatter(self, lum, u):
-        A = self.A
-        x, y, sw, sh = A.seal_box
-        cx, cy = x + sw * 0.5, y + sh * 0.5
-        rng = np.random.default_rng(1234)
-        n = 14
-        a = rng.random(n) * TAU2
-        dist = (0.6 + 0.9 * rng.random(n)) * max(sw * A.asp, sh) * (0.35 + 0.65 * min(u / 0.12, 1.0))
-        rr = (0.4 + 1.3 * rng.random(n)) * max(A.g / 130.0, 0.6)
-        v = 0.9 * (1.0 - u / 0.6)
-        for i in range(n):
-            rs.disc(lum, cx + math.cos(a[i]) * dist[i] / A.asp, cy + math.sin(a[i]) * dist[i] * 0.8,
-                    float(rr[i]), v, aspect=A.asp)
-
-    def _pressure(self, lum, f, tau):
-        """Toner flakes lifting off the edges before the riot."""
-        A = self.A
-        p = float(_ss(T_HOLD, T_SHATTER, tau))
-        n = int(40 + 260 * p)
-        sel = slice(0, min(n * 7, A.hx.size), 7)
-        hx, hy = A.hx[sel], A.hy[sel]
-        r = A.p_rand[sel]
-        life = ((tau * (0.6 + r)) + r * 13.0) % 1.0
-        x = hx + (np.sin(r * 40 + tau * 3) * 2.0 + life * 6.0 * (r - 0.5)) / A.asp
-        y = hy - life * A.g * 0.12 * (0.5 + r)
-        rs.splat(lum, x, y, (1.0 - life) * 0.9 * p, mode="max")
-
-
-def _stroke_u(tau, t0, t1, code):
-    """Arc-length fraction drawn at time tau (brush accelerates through sweeps)."""
-    p = min(max((tau - t0) / max(t1 - t0, 1e-6), 0.0), 1.0)
-    if code in ("P", "N", "T", "HP"):
-        return p * p * (1.6 - 0.6 * p) if p < 1 else 1.0
-    e = p * p * (3 - 2 * p)
-    return 0.45 * p + 0.55 * e
-
-
-def _stroke_u_inv(arr, code, n=33):
-    """Inverse of _stroke_u (time fraction at which arc fraction ``arr`` is reached)."""
-    ps = np.linspace(0.0, 1.0, n)
-    us = np.array([_stroke_u(p, 0.0, 1.0, code) for p in ps])
-    return np.interp(np.clip(arr, 0.0, 1.0), us, ps).astype(F32)
-
-
-def _tip(R, u):
-    """Brush tip position / radius at arc fraction u."""
-    n = R.tip_x.size
-    if n == 0:
-        return 0.0, 0.0, 0.0
-    i = u * (n - 1)
-    i0 = int(min(max(math.floor(i), 0), n - 1))
-    i1 = min(i0 + 1, n - 1)
-    fr = i - i0
-    x = float(R.tip_x[i0] + (R.tip_x[i1] - R.tip_x[i0]) * fr)
-    y = float(R.tip_y[i0] + (R.tip_y[i1] - R.tip_y[i0]) * fr)
-    r = float(R.tip_r[i0] + (R.tip_r[i1] - R.tip_r[i0]) * fr)
-    return x, y, r
