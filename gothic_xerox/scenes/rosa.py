@@ -71,6 +71,7 @@ EXT0, EXT1 = 24.0, 33.0     # extinction window (rim first, oculus last)
 K_RAY = 14                  # radial-blur taps
 RAY_S = 0.925               # scale per tap
 RAY_DECAY = 0.93
+NIGHT = 0.16                # starlight in the glass when the rose is dark
 
 
 def _ss(e0, e1, x):
@@ -132,7 +133,7 @@ class Plate(Scene):
 
     def _build(self, f):
         h, w, asp = f.h, f.w, f.aspect
-        R = min(0.405 * h, 0.36 * w * asp)
+        R = min((0.5 * h - 2.5) / tr.RF, 0.36 * w * asp)
         cx, cy = 0.5 * w, 0.5 * h
         ys, xs = np.mgrid[0:h, 0:w].astype(F32)
         u = ((xs + 0.5 - cx) * asp / R).astype(F32)
@@ -191,7 +192,7 @@ class Plate(Scene):
         np.maximum.at(pxmax, lg, xpg)
         # ---- frame mouldings (static faint stone lines)
         mold = tr.mouldings(u, v, R)
-        mold *= (1.0 - G["cov"] * (np.hypot(u, v) < tr.RO + 0.02))
+        mold *= (1.0 - G["cov"] * (np.hypot(u, v) < tr.RO))
         # ---- god rays at half resolution
         h2, w2 = h // 2, w // 2
         lab2 = lab_idx[1::2, 1::2].reshape(-1)
@@ -209,7 +210,7 @@ class Plate(Scene):
         du, dv = (X2 - vx) * 2.0 * asp / R, -(Y2 - vy) * 2.0 / R
         r2 = np.hypot(du, dv)
         rw = np.hypot((X2 - 0.5 * cx) * 2.0 * asp / R, (Y2 - 0.5 * cy) * 2.0 / R)
-        raymask = (0.16 + 0.84 * _ss(0.97, 1.15, rw)) * (1.0 - 0.35 * _ss(1.6, 2.6, rw))
+        raymask = (0.04 + 0.96 * _ss(tr.RO, tr.RF, rw)) * (1.0 - 0.35 * _ss(1.6, 2.6, rw))
         th2 = np.arctan2(du, dv)
         cth, sth = np.cos(th2).reshape(-1), np.sin(th2).reshape(-1)
         rphase = nz.value2(cth * 2.2 + 7.0, sth * 2.2 - 3.0, seed + 8).astype(F32)
@@ -260,7 +261,8 @@ class Plate(Scene):
         emb = 0.75 * np.exp(-dte / 0.35) + 0.25 * np.exp(-dte / 2.4) * (
             0.7 + 0.3 * np.sin(TAU * self.fl_k * tau / T_LOOP + self.fl_ph))
         L_emb = self.tone * cloud * gain(self.t_off) * emb
-        return np.where(lit, L_lit, L_emb).astype(F32), dti
+        L = np.maximum(np.where(lit, L_lit, L_emb), NIGHT * self.tone)
+        return L.astype(F32), dti
 
     # ------------------------------------------------------------------ stars
     def _stamp(self, lum, x, y, val, star):
@@ -299,7 +301,7 @@ class Plate(Scene):
         ang = TAU * tau / T_LOOP
         dn = nz.value2(self.cth * 5.0 + 1.4 * math.cos(ang), self.sth * 5.0 + 1.4 * math.sin(ang), self.seed + 9)
         puff = 0.5 + 0.5 * np.sin(TAU * (self.r2 * 1.3 - 4.0 * tau / T_LOOP) + 6.0 * self.rphase)
-        dust = (0.25 + 1.1 * dn * dn) * (0.7 + 0.3 * puff)
+        dust = (0.06 + 2.2 * dn * dn * dn) * (0.7 + 0.3 * puff)
         rays2 = acc * dust * self.raymask * (2.4 * (1.0 + 1.4 * ig))
         rays = rays2[self.up].reshape(lum.shape)
         lum += rays
