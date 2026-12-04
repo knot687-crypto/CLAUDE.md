@@ -181,6 +181,9 @@ class Plate(Scene):
     DURATION = 40.0
     SX, SY = 2, 4
     COLOR_MOD = 0.8
+    # engine default minus '<' '>' '~': on thin horizontal strokes those beat
+    # '=' / '-' by a hair and turn rules and wedges into '<<>>~' noise
+    GLYPH_SET = " .,:;'`\"^-_=+*!|/\\()#%&@"
     XEROX = {"contrast": 1.3, "streaks": 3, "streak_ink": 0.17, "dust": 50, "hairs": 3, "grain": 0.05}
 
     # ------------------------------------------------------------------ setup
@@ -260,15 +263,18 @@ class Plate(Scene):
         Y = gy + 0.5
 
         # ----------------------------------------------------------- bars
-        th = -0.36
-        cth, sth = math.cos(th), math.sin(th)
         y_lo = 1.2 * sy
         y_hi = (self.r_wedge - 0.2) * sy
+        kx_, ky_ = self.kr
+        band = ((X / a > self.word_x0 - 2 * kx_) & (X / a < self.word_x1 + 2 * kx_)
+                & (Y > self.y_wt - ky_) & (Y < self.y_wb + ky_))
         self.bars = []
-        for (px_, py_, half_th, kind, t0, dur, val) in (
-            (0.40 * Wsq, self.Cy + 0.10 * C, 0.10 * C, "solid", T_BAR1, 0.7, 0.5),
-            (0.40 * Wsq, self.Cy - 0.40 * C, 0.032 * C, "dash", T_BAR2, 0.8, 0.85),
+        yz = self.y_zone0 + 0.5 * self.zh
+        for (th, px_, py_, half_th, kind, t0, dur, val) in (
+            (-0.56, 0.20 * Wsq, yz, 0.11 * C, "solid", T_BAR1, 0.7, 0.33),
+            (-0.56, 0.20 * Wsq + 0.30 * C, yz, 0.03 * C, "dash", T_BAR2, 0.8, 0.8),
         ):
+            cth, sth = math.cos(th), math.sin(th)
             Xr = X - px_
             Yr = Y - py_
             along = Xr * cth + Yr * sth
@@ -277,7 +283,7 @@ class Plate(Scene):
             if kind == "dash":
                 per = max(6.0, 0.07 * C)
                 cov = cov * (np.mod(along / per, 1.0) < 0.62)
-            cov = cov * (Y > y_lo) * (Y < y_hi)
+            cov = cov * (Y > self.y_zone0 + 1.0) * ~band
             m = cov > 0.01
             self.bars.append(dict(along=along[m].astype(F32), idx=np.flatnonzero(m), cov=cov[m].astype(F32),
                                   half_len=0.62 * math.hypot(Wsq, h), t0=t0, dur=dur, val=val))
@@ -293,12 +299,13 @@ class Plate(Scene):
         self.wedge = dict(idx=np.flatnonzero(m), cov=wcov[m], along=((X[m] - xa_) / (xt - xa_)).astype(F32))
 
         # ------------------------------------------------------ megaphone
-        hm = 1.45 * sy
-        Lm = 4.0 * hm
+        hm = 2.0 * sy
+        Lm = 4.2 * hm
         Mx = Wsq - 0.035 * Wsq - Lm
         My = (self.r_tk + 0.5) * sy
         self.mega_mouth = (Mx, My, hm)
-        cone = [(Mx, My - hm), (Mx + Lm, My - 0.34 * hm), (Mx + Lm, My + 0.34 * hm), (Mx, My + hm)]
+        cone = [(Mx, My - hm), (Mx + 0.25 * Lm, My - 0.55 * hm), (Mx + Lm, My - 0.3 * hm),
+                (Mx + Lm, My + 0.3 * hm), (Mx + 0.25 * Lm, My + 0.55 * hm), (Mx, My + hm)]
         piece = [(Mx + Lm - 1, My - 0.22 * hm), (Mx + Lm + 0.6 * hm, My - 0.16 * hm),
                  (Mx + Lm + 0.6 * hm, My + 0.16 * hm), (Mx + Lm - 1, My + 0.22 * hm)]
         handle = [(Mx + 0.55 * Lm, My + 0.3 * hm), (Mx + 0.72 * Lm, My + 0.3 * hm),
@@ -313,14 +320,14 @@ class Plate(Scene):
         bm = rs.poly_mask(h * 2, w * 2, np.stack([pp[:, 0] / a * 2, pp[:, 1] * 2], 1))
         mcov = mm.reshape(h, 2, w, 2).mean(axis=(1, 3))
         bcov = (mm & bm).reshape(h, 2, w, 2).mean(axis=(1, 3))
-        mega = (mcov * 1.05 - bcov * 0.8).astype(F32)
+        mega = (mcov * 1.05 - bcov * 0.0).astype(F32)
         ys_, xs_ = np.nonzero(mega > 0)
         if ys_.size:
             my0, my1, mx0, mx1 = ys_.min(), ys_.max() + 1, xs_.min(), xs_.max() + 1
         else:
             my0, my1, mx0, mx1 = 0, 1, 0, 1
         self.mega = (my0, my1, mx0, mx1, np.ascontiguousarray(mega[my0:my1, mx0:mx1]))
-        self.mega_c0 = int(max(0, (Mx - 3.6 * hm) / a / sx))  # ticker ends here (room for the arcs)
+        self.mega_c0 = int(max(0, (Mx - 3.2 * hm) / a / sx))  # ticker ends here (room for the arcs)
 
         # -------------------------------------------------- printer's marks
         self.marks = np.zeros((h, w), dtype=F32)
@@ -347,6 +354,10 @@ class Plate(Scene):
         # the word's own zone stays clean: marks only in the margins
         self.marks[int(self.y_wt): int(self.y_wb), int(self.word_x0) - 2: int(self.word_x1) + 2] = 0.0
 
+        for ch in WORD:
+            _bitmap(ch, 1.0)
+            _bitmap(ch, 3.0)
+        _bitmap(WORD, 1.0 if s * 1.03 < 1.15 else 2.0)
         self._make_splatter(rng)
         self._make_zone(rng)
         self._bg = np.zeros((h, w), dtype=F32)
@@ -368,7 +379,7 @@ class Plate(Scene):
         for i, (ch, T) in enumerate(zip(WORD, SLAMS)):
             adv = G.GLYPHS[ch][0]
             cx, hx = self.Xc[i], adv * 0.5 * s
-            n = int(rng.integers(4, 7)) + (2 if ch == "!" else 0)
+            n = int(rng.integers(2, 5)) + (2 if ch == "!" else 0)
             for _ in range(n):
                 ox = cx + (rng.random() - 0.5) * 1.8 * hx
                 oy = self.y_wt + 1.0
@@ -401,7 +412,7 @@ class Plate(Scene):
                     jit = (rng.random() - 0.5) * 0.4
                     rs.disc(tmp, (lx - math.cos(th + jit) * dd) / a, ly - math.sin(th + jit) * dd * 0.6,
                             max(rr, 0.6), 0.95, soft=0.7, mode="max", aspect=a)
-                for _k in range(int(rng.integers(2, 5))):  # fine spray
+                for _k in range(int(rng.integers(0, 3))):  # fine spray
                     t2 = rng.random() * math.tau
                     d2 = r * (1.4 + rng.random() * 2.2)
                     rs.disc(tmp, (lx + math.cos(t2) * d2) / a, ly + math.sin(t2) * d2 * 0.5,
@@ -441,7 +452,7 @@ class Plate(Scene):
         for kx in (-0.36, -0.12, 0.12, 0.36):                                       # knuckles
             d = np.minimum(d, np.sqrt((x - kx * F) ** 2 + (y - 0.2 * F) ** 2) - 0.135 * F)
         d = np.minimum(d, _rbox(x, y, 0.30 * F, 0.62 * F, 0.36 * F, 0.70 * F, 0.12 * F))  # thumb
-        taper = 0.29 * F + np.maximum(y - 0.8 * F, 0.0) * 0.05
+        taper = 0.23 * F + np.maximum(y - 0.8 * F, 0.0) * 0.06
         d = np.minimum(d, np.maximum(np.abs(x + 0.04 * F) - taper, 0.74 * F - y))     # wrist + forearm
         cov = np.clip(0.5 - d, 0, 1).reshape(ph, ss, pw, ss).mean(axis=(1, 3)).astype(F32)
         return cov
@@ -457,12 +468,12 @@ class Plate(Scene):
         # distance (px) of each pixel row from its cell row's line centre
         self.zdist = (np.abs(np.mod(zy, sy) / sy - 0.5) * sy).astype(F32)
         u = (zy - y0) / zh
-        self.haze = (0.08 + 0.5 * np.clip((u - 0.05) / 0.95, 0, 1) ** 1.4).astype(F32)
+        self.haze = (0.06 + 0.22 * np.clip(u, 0, 1) ** 1.3).astype(F32)
         # the disc
         R = min(1.0 * zh, 0.34 * Wsq)
         self.sun_R = R
-        self.sun_cx = 0.57 * Wsq
-        self.sun_cy = h + 0.12 * R
+        self.sun_cx = 0.56 * Wsq
+        self.sun_cy = h + 0.06 * R
         self.sun_dx2 = ((self.xq - self.sun_cx) ** 2).astype(F32)
         self.sun_c0 = max(0, int((self.sun_cx - R - 2) / a))
         self.sun_c1 = min(w, int((self.sun_cx + R + 2) / a) + 1)
@@ -641,11 +652,11 @@ class Plate(Scene):
         Mx, My, hm = self.mega_mouth
         a = self.a
         n = 3
-        ang = np.linspace(-0.8, 0.8, 13) + math.pi
+        ang = np.linspace(-0.62, 0.62, 11) + math.pi
         xs0, ys0, xs1, ys1, vs = [], [], [], [], []
         for j in range(n):
             q = (tau * 1.9 + j / n) % 1.0
-            r = hm * (1.15 + 2.3 * q) * (1.0 + 0.25 * blast)
+            r = hm * (1.1 + 1.9 * q) * (1.0 + 0.25 * blast)
             v = (0.95 * (1.0 - q) ** 0.8) * (0.75 + 0.35 * beat_env + 0.4 * blast)
             px = (Mx + np.cos(ang) * r) / a
             py = My + np.sin(ang) * r * 0.95
@@ -665,10 +676,8 @@ class Plate(Scene):
         sy = self.sy_
         k_sun = _clip01((tau - T_SUN) / 2.2)
         env = _ss(T_SUN, T_SUN + 2.5, tau)
-        # haze: one centred line per cell row, thickness = tone * cell height
-        tone = self.haze * env
-        lines = np.clip(tone * (0.5 * sy) - self.zdist + 0.5, 0.0, 1.0) * 0.9
-        zb[:] = lines[:, None]
+        # haze: flat tones -> clean ramp rows (':' ';' '+' '=')
+        zb[:] = (self.haze * env)[:, None]
         # the disc rises from below the page
         R = self.sun_R
         cy = self.sun_cy + (1.0 - _eoc(k_sun)) * (R * 1.3 + self.zh)
@@ -680,10 +689,9 @@ class Plate(Scene):
             r1 = len(rows) - int(np.argmax(rows[::-1]))
             dd = np.sqrt(self.sun_dx2[None, c0:c1] + (dy[r0:r1] ** 2)[:, None])
             inside = np.clip(R - dd + 0.5, 0.0, 1.0)
-            tone_d = 0.55 + 0.4 * np.clip((self.zy[r0:r1] - (cy - R)) / (1.4 * R), 0.0, 1.0)
-            ld = np.clip(tone_d * (0.5 * sy) - self.zdist[r0:r1] + 0.5, 0.0, 1.0) * 0.95
+            tone_d = 0.62 + 0.18 * np.clip((self.zy[r0:r1] - (cy - R)) / (1.2 * R), 0.0, 1.0)
             sub = zb[r0:r1, c0:c1]
-            np.maximum(sub, ld[:, None] * inside, out=sub)
+            np.maximum(sub, tone_d[:, None] * inside, out=sub)
         # crowd silhouettes
         c_env = _ss(T_CROWD, T_CROWD + 1.6, tau)
         if c_env > 0:
@@ -694,8 +702,9 @@ class Plate(Scene):
             np.maximum(dil[:, :-1], cm[:, 1:], out=dil[:, :-1])
             np.maximum(dil[1:], cm[:-1], out=dil[1:])
             np.maximum(dil[:-1], cm[1:], out=dil[:-1])
-            rim = (dil - cm) * (0.55 + 0.45 * zb)
+            rim = (dil - cm) * (0.55 + 0.45 * np.maximum(zb, zone))
             zb *= 1.0 - cm
+            zone *= 1.0 - cm
             np.maximum(zb, rim, out=zb)
         np.maximum(zone, zb, out=zone)
 
@@ -905,7 +914,7 @@ class Plate(Scene):
             txt = KICKER[:n]
             c0 = int(self.word_x0 / self.sx_)
             txt = "".join(ch if (c0 + j) > cut else " " for j, ch in enumerate(txt))
-            f.text(c0, self.r_kick, txt, ink=0.9)
+            f.text(c0, self.r_kick, txt, ink=0.9, transparent=False)
         # ticker pouring out of the megaphone
         if tau >= T_TICK + 0.4:
             width = self.mega_c0
