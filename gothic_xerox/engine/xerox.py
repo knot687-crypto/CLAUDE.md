@@ -195,6 +195,7 @@ class Copier:
         else:
             self.bar.active = True
             self.bar.x = x
+            self.bar.progress = min(1.0, max(0.0, float(x)))  # a left-to-right pass at x
             self.bar.strength = self.p["scan_gain"]
             self.bar.width = self.p["scan_width"]
 

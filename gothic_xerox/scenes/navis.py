@@ -1,6 +1,44 @@
 """NAVIS -- Plate VII.  An endless gothic nave, photocopied.
 
-(storyboard + technique notes: see the end of development; placeholder)
+Storyboard (DURATION 36 s, seamless loop: the dolly travels exactly 9 bays)
+  0-2.6 s  (first start only) the print develops out of the black.
+  always   the camera glides down the nave of a cathedral that never ends:
+           arcade of pointed arches on clustered piers, glazed clerestory
+           (two lancets + oculus per bay), triforium, quadripartite rib
+           vault; the far end dissolves into luminous haze.  Sunlight from
+           the south clerestory slants across the nave in blades of light
+           onto the north arcade; lancet-shaped pools of sun lie on the pier
+           bases and the floor; dust motes glitter only inside the beams.
+           Cloud shadows drift along the clerestory (12/18/36 s periods), so
+           beams wax and wane bay by bay.
+  20-28 s  TERRIBILIS EST LOCUS ISTE (Gen. 28:17, the dedication text) rises
+           on the dark floor.
+  scan bar the copier lamp is the sun breaking through: the beams ignite,
+           tighten to hard blades, the dust flares; it settles over ~2 s.
+
+Technique ("tunnel mapping", no ray marching)
+  * The camera only translates along the axis, so every pixel's ray slope is
+    static.  Hits on z-invariant surfaces (floor, aisle ceiling, wall planes,
+    the pointed barrel of the vault) have static depths, precomputed in
+    setup; per frame only zeta = camera + depth changes, and periodic
+    features are looked up modulo the bay.
+  * Rays toward the walls are resolved each frame in closed form: arcade
+    opening test on the wall plane, then the jamb plane / arch soffit
+    (2-D ray-circle exits) inside the wall thickness, else the static aisle
+    hit.  Silhouettes come from an id buffer (kind + element index).
+  * Engraved lines keep a constant screen width: per-pixel screen
+    footprints of the hit coordinates (shader "fwidth", precomputed by
+    finite differences of static quantities, or s * d(slope) on planes
+    facing the camera) set the line width, and periodic lines fade out
+    before they alias.
+  * Sun shafts are exact single scattering: a view ray maps to a straight
+    line in the window plane (project along the sun), so the lit path length
+    is the difference of a cumulative, cloud-weighted window-coverage
+    function -- a per-frame cumsum table over the 9-bay super-period --
+    weighted analytically by extinction and a near-camera fade.  A
+    smoothstep turns it into hard xerox beams.
+  * Sun on surfaces and dust: project the point along the sun into the
+    window plane and look up a pre-rasterised tracery texture.
 """
 from __future__ import annotations
 
@@ -107,7 +145,7 @@ class Plate(Scene):
     XEROX = {"vignette": 0.36, "grain": 0.045, "contrast": 1.2}
 
     CY = 1.25          # eye height
-    OX = 0.28         # camera offset from the axis (toward the north arcade)
+    OX = 0.15         # camera offset from the axis (toward the north arcade)
     PITCH = 0.04       # camera pitch (rad)
     FOCAL = 0.66       # focal length / buffer height
     VPY = 0.60         # principal point (fraction of height from the top)
@@ -225,7 +263,7 @@ class Plate(Scene):
         g["sh_idx"] = np.nonzero(g["sh_b"] > g["sh_a"] + 1e-4)[0]
         # luminous haze: brighter toward the vanishing point
         r2 = g["mx"] ** 2 + g["my"] ** 2
-        g["haze"] = (0.05 + 0.42 * np.exp(-r2 / 0.012) + 0.08 * np.exp(-r2 / 0.15)).astype(F32)
+        g["haze"] = (0.04 + 0.34 * np.exp(-r2 / 0.010) + 0.07 * np.exp(-r2 / 0.12)).astype(F32)
         self.g = g
         # window-glass lookup texture over (du, v)
         nu, nv = 96, 192
@@ -235,8 +273,17 @@ class Plate(Scene):
         gl, _ = _window_sdf(du[None, :], vv[:, None])
         self.tex = np.clip(0.5 - gl / 0.012, 0.0, 1.0).astype(F32).reshape(-1)
         self.tex_n = (nu, nv)
-        self.depth = np.zeros(h * w, dtype=F32)
         self.SUPER = float(self.BAYS * L)
+        rng = np.random.default_rng(self.seed + 77)
+        n = 1100
+        self.mote = dict(
+            x=rng.uniform(-0.95, 0.95, n).astype(F32), y=rng.uniform(0.15, 4.3, n).astype(F32),
+            z=rng.uniform(0.0, self.SUPER, n).astype(F32),
+            k1=rng.integers(1, 4, n).astype(F32), k2=rng.integers(1, 4, n).astype(F32),
+            p1=rng.uniform(0, math.tau, n).astype(F32), p2=rng.uniform(0, math.tau, n).astype(F32),
+            kt=rng.integers(18, 70, n).astype(F32), pt=rng.uniform(0, math.tau, n).astype(F32),
+            b=rng.uniform(0.5, 1.0, n).astype(F32))
+        self._flare_lvl, self._flare_t = 0.0, -1e9
         self.tab_z = ((np.arange(self.BAYS * 160) + 0.5) * (self.SUPER / (self.BAYS * 160))).astype(F32)
 
     # ------------------------------------------------------------ helpers
@@ -263,7 +310,9 @@ class Plate(Scene):
         c = (0.50 + 0.30 * np.sin(math.tau * qz / 4.5 + u) + 0.22 * np.sin(math.tau * qz / 3.0 - 2 * u + 1.7)
              + 0.14 * np.sin(math.tau * qz / 2.25 + 3 * u + 0.4))
         c = np.clip((c - 0.52) / 0.30, 0.0, 1.0)
-        return (c * c * (3.0 - 2.0 * c) * 0.92 + 0.08) * self._sun
+        c = c * c * (3.0 - 2.0 * c) * 0.92 + 0.08
+        fl = self._flare
+        return (c + (1.0 - c) * (0.10 * fl)) * (self._sun * (1.0 + 0.35 * fl))
 
     def build_table(self):
         """Cumulative, cloud-weighted lancet cross-section along the window
@@ -370,12 +419,12 @@ class Plate(Scene):
             fwx = g["fwx_fl"][i]
             fwz = g["fwz_fl"][i]
             jx = _ln(_per(x, 0.5), fwx) * _fade(0.5, fwx, 3.0, 8.0)
-            jz = _ln(_per(z, 0.5), fwz) * _fade(0.5, fwz, 4.0, 12.0) * 0.45
+            jz = _ln(_per(z, 0.5), fwz) * _fade(0.5, fwz, 4.0, 12.0) * 0.30
             joint = np.maximum(jx, jz)
             if kf == K_FLOOR:
                 sun = self.sun_on(x, F32(0.0), z)
                 base = 0.02 + 0.72 * sun
-                lum[i] = base + joint * (0.22 + 0.15 * sun)
+                lum[i] = base + joint * (0.42 + 0.15 * sun)
             else:
                 lum[i] = 0.01 + 0.10 * joint
         # --------------------------------------------------------- walls
@@ -467,7 +516,9 @@ class Plate(Scene):
             mull = np.abs(np.mod(z, L) - 0.5 * L) < 0.012
             fw = (g["fwz_x"][i] + g["fwy_x"][i]) * (XA + g["xoff"][i])
             fr = _ln(np.abs(d), fw) * (y > AW_0 - 0.1)
-            lum[i] = np.where(glass & ~mull, np.where(right, F32(0.42), F32(0.24)), F32(0.02)) + 0.30 * fr
+            far = np.clip((g["saw"][i] - 1.5) / 2.0, 0.0, 1.0)
+            gv = np.where(right, F32(0.30), F32(0.16)) * (0.35 + 0.65 * far)
+            lum[i] = np.where(glass & ~mull, gv, F32(0.015)) + 0.55 * fr
         i = np.nonzero(kind == K_ACEIL)[0]
         if i.size:
             sac = (YA - CY) / mya[i]
@@ -563,10 +614,50 @@ class Plate(Scene):
         return tot
 
     # ---------------------------------------------------------------- render
+    def flare(self, f, t):
+        """Scan-bar reaction: the copier lamp is the sun breaking through."""
+        b = f.bar
+        if t < self._flare_t:
+            self._flare_lvl, self._flare_t = 0.0, -1e9
+        if b is not None and b.active and b.strength > 0:
+            lvl = float(mx.smoothstep(-0.10, 0.55, b.x)) * float(b.strength)
+            self._flare_lvl, self._flare_t = lvl, t
+            return lvl
+        return self._flare_lvl * math.exp(-max(t - self._flare_t, 0.0) / 2.2)
+
+    def motes(self, f, zc, s, t):
+        m = self.mote
+        u = math.tau * (t % self.DURATION) / self.DURATION
+        x = m["x"] + 0.05 * np.sin(m["k1"] * u + m["p1"])
+        y = m["y"] + 0.08 * np.sin(m["k2"] * u + m["p2"])
+        d = np.mod(m["z"] - zc, self.SUPER)
+        ok = (d > 0.3) & (d < 8.0)
+        x, y, d = x[ok], y[ok], d[ok]
+        lit = self.sun_on(x, y, zc + d)
+        tw = 0.5 + 0.5 * np.sin(m["kt"][ok] * u + m["pt"][ok])
+        val = lit * (0.25 + 0.75 * tw * tw) * m["b"][ok] * np.exp(-d / self.FOG) * (1.0 + 2.5 * self._flare)
+        on = val > 0.04
+        if not np.any(on):
+            return
+        x, y, d, val = x[on], y[on], d[on], val[on]
+        cp, sp = math.cos(self.PITCH), math.sin(self.PITCH)
+        X = x - self.OX
+        Y = y - self.CY
+        zf = Y * sp + d * cp
+        yc = Y * cp - d * sp
+        px = 0.5 * f.w + X / zf * (self.fpx / f.aspect)
+        py = self.VPY * f.h - yc / zf * self.fpx
+        ins = (px >= 0) & (px < f.w) & (py >= 0) & (py < f.h)
+        px, py, d, val = px[ins], py[ins], d[ins], val[ins]
+        idx = py.astype(np.int64) * f.w + px.astype(np.int64)
+        vis = d < s[idx] + 0.02
+        rs.splat_aa(f.lum, px[vis], py[vis], 1.6 * val[vis], mode="add")
+
     def render(self, f, t):
         lt = t % self.DURATION
         self._t = lt
         self._sun = 1.0
+        self._flare = self.flare(f, t)
         zc = (self.BAYS * L / self.DURATION) * lt
         self.build_table()
         s, kind, elem = self.cast(zc)
@@ -579,6 +670,14 @@ class Plate(Scene):
         fog = np.exp(-s * g["nrm"] / self.FOG)
         lum = lum * fog + g["haze"] * (1.0 - fog)
         sh = self.shafts(zc, s)
-        bt = np.clip((sh - 0.05) / 0.27, 0.0, 1.0)
-        lum += 0.62 * bt * bt * (3.0 - 2.0 * bt)
+        fl = self._flare
+        bt = np.clip((sh - 0.06 - 0.10 * fl) / (0.27 - 0.13 * fl), 0.0, 1.0)
+        lum += (0.38 + 0.30 * fl) * bt * bt * (3.0 - 2.0 * bt)
         f.lum[:] = lum.reshape(f.h, f.w)
+        self.motes(f, zc, s, t)
+        if t < 2.6:   # the print develops out of the black
+            f.lum *= float(mx.smoothstep(0.0, 2.6, t))
+        a = float(mx.envelope(lt, 20.0, 28.0, 1.8, 2.2))
+        if a > 0.05 and f.rows >= 22 and f.cols >= 70:
+            f.text(f.cols * 0.5, f.rows - 3, "T E R R I B I L I S   E S T   L O C U S   I S T E",
+                   ink=0.25 + 0.6 * a, align="center")
