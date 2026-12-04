@@ -545,7 +545,7 @@ class Plate(Scene):
             stroke(arc, 0.0034, T)
         # lit faces: tray tops, post inner faces, bright strokes
         above = rs.shift(C, 0, 1)
-        lit = 0.95 * C * (1.0 - above)
+        lit = 0.42 * C * (1.0 - above)
         lit = lit + 0.7 * C * np.abs(rs.shift(C, 1, 0) - rs.shift(C, -1, 0))
         lit = np.maximum(lit, 0.75 * T)
         iron = np.maximum(C, T)
@@ -601,7 +601,7 @@ class Plate(Scene):
             men = yw + 0.55 * ce * np.sqrt(np.clip(1 - q * q, 0, 1))
             meniscus = np.clip(1.2 - np.abs(Yb - men) / pix, 0, 1) * body
             inner = (ell > 0.5) & (re < 0.8)
-            G = body * glow * (0.07 + 0.11 * ribs + 0.30 * edge)
+            G = body * glow * (0.04 + 0.10 * ribs + 0.28 * edge)
             G = np.where(inner, 0.16 * glow, G)
             G = np.maximum(G, 0.38 * meniscus * (not emp))
             G = np.maximum(G, 0.62 * lip_f + 0.28 * lip_b)
@@ -643,9 +643,9 @@ class Plate(Scene):
             dy_ = Yg - fyc
             d2 = (hx * hx + dy_ * dy_).astype(F32)
             sig = 0.042 * float(c["fs"][i])
-            halo = 0.13 * np.exp(-d2 / (2 * sig * sig))
+            halo = 0.11 * np.exp(-d2 / (2 * sig * sig))
             q1 = 1.0 / (1.0 + d2 / 0.12 ** 2)
-            broad = 0.020 * q1 * np.sqrt(q1)
+            broad = 0.012 * q1 * np.sqrt(q1)
             q2 = 1.0 / (1.0 + d2 / 0.085 ** 2)
             near = q2 * np.sqrt(q2)
             q3 = 1.0 / (1.0 + d2 / 0.30 ** 2)
@@ -655,7 +655,7 @@ class Plate(Scene):
             up = mx.smoothstep(0.06, -0.02, fyc - Yg)  # 1 below the flame centre .. fades above
             Ri = bg_occ * (halo + broad)
             Ri += lit * (0.62 * near + 0.10 * far) * (0.55 + 0.45 * up)
-            Ri += glass_amb * (0.55 * near)
+            Ri += glass_amb * (0.35 * near)
             Ri += D * (0.9 * near + 0.1 * far)
             Ri += floor * (0.10 * far)
             ys_, xs_, Gi = own[i]
