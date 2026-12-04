@@ -68,10 +68,11 @@ F32 = np.float32
 T_LOOP = 36.0
 IGN0, IGN1 = 1.9, 12.4      # spiral ignition window
 EXT0, EXT1 = 24.0, 33.0     # extinction window (rim first, oculus last)
+NBIN = 720                  # angular bins of the beam profile
 K_RAY = 14                  # radial-blur taps
 RAY_S = 0.925               # scale per tap
 RAY_DECAY = 0.93
-NIGHT = 0.16                # starlight in the glass when the rose is dark
+NIGHT = 0.3                # starlight in the glass when the rose is dark
 
 
 def _ss(e0, e1, x):
@@ -118,6 +119,7 @@ class Plate(Scene):
     SUBTITLE = "rosa mystica"
     DURATION = T_LOOP
     SX, SY = 2, 4
+    RAMP = " .,:;=+*#%&@"          # no letters: mid-tone glass hatches like leading
     XEROX = {"grain": 0.04, "vignette": 0.2, "dropout": 0.008}
 
     _cache = {}
@@ -146,24 +148,26 @@ class Plate(Scene):
         hs = _h01(np.arange(n), seed + 1)
         # ---- glass tone per pane (kept mid-tone: blaze overexposes them)
         tone = np.zeros(n, F32)
-        tone[zone == tr.Z_OC] = 0.74
+        hk = _h01(kk, seed + 11)                      # one hash per petal / sector
+        tone[zone == tr.Z_OC] = 0.78
         sel = zone == tr.Z_LOBE
-        tone[sel] = 0.54 + 0.08 * hs[sel]
-        sel = zone == tr.Z_BODY
-        base = np.array([0.42, 0.62, 0.5, 0.58], F32)[np.minimum(sub[sel], 3)]
-        tone[sel] = base + 0.07 * (kk[sel] % 2) + 0.08 * (hs[sel] - 0.5)
-        tone[zone == tr.Z_HEAD] = 0.7
+        tone[sel] = 0.6 + 0.06 * hs[sel]
+        sel = (zone == tr.Z_BODY) | (zone == tr.Z_HEAD)
+        tone[sel] = np.where(kk[sel] % 2 == 0, 0.66, 0.56) + 0.06 * (hk[sel] - 0.5) \
+            + 0.05 * (zone[sel] == tr.Z_HEAD) - 0.05 * (sub[sel] % 5 == 0) * (G["nbars"] > 0) \
+            + 0.04 * (hs[sel] - 0.5) * (G["nbars"] > 0)
         tone[zone == tr.Z_SPAN] = 0.74
         sel = zone == tr.Z_RND
-        tone[sel] = np.where(kk[sel] % 2 == 0, 0.64, 0.48) + 0.06 * ((sub[sel] == 0) | (sub[sel] == 3)) \
-            + 0.06 * (hs[sel] - 0.5)
+        tone[sel] = np.where(kk[sel] % 3 == 0, 0.72, 0.6) + 0.04 * (hs[sel] - 0.5)
         # ---- spiral ignition order
         cu, cv = G["cu"], G["cv"]
         rp = np.hypot(cu, cv)
         ap = (np.arctan2(cu, cv) % TAU) / TAU
         sig = 3.0 * rp / tr.RO + ap
         sig[zone == tr.Z_OC] = 0.0
-        s = sig / max(float(sig.max()), 1e-6)
+        rank = np.empty(n, F32)
+        rank[np.argsort(sig, kind="stable")] = np.arange(n, dtype=F32) / max(n - 1, 1)
+        s = 0.5 * sig / max(float(sig.max()), 1e-6) + 0.5 * rank
         h2_ = _h01(np.arange(n), seed + 2)
         t_on = (IGN0 + (IGN1 - IGN0) * s + 0.12 * (h2_ - 0.5)).astype(F32)
         t_off = (EXT0 + (EXT1 - EXT0) * (1.0 - s) ** 0.85 + 0.3 * (hs - 0.5)).astype(F32)
@@ -171,15 +175,14 @@ class Plate(Scene):
         fl_ph = (_h01(np.arange(n), seed + 4) * TAU).astype(F32)
         # ---- per-pixel glass texture
         lab = G["lab"]
-        dpx = np.maximum(G["S"], 0.0) * R
-        tex = 0.8 + 0.2 * _ss(0.3, 3.2, dpx)
+        tex = 1.0
         lab0 = np.maximum(lab, 0)
         th = (_h01(np.arange(n), seed + 5) * math.pi)[lab0]
         X, Y = xs * asp, ys
         along = X * np.cos(th) + Y * np.sin(th)
         across = -X * np.sin(th) + Y * np.cos(th)
-        streak = nz.value2(along * 0.06, across * 0.45, seed + 6)
-        tex = tex * (0.9 + 0.2 * streak)
+        streak = nz.value2(along * 0.035, across * 0.22, seed + 6)
+        tex = tex * (0.93 + 0.14 * streak)
         gtex = np.where(lab >= 0, (1.0 - G["cov"]) * tex, 0.0).astype(F32)
         lab_idx = np.where(lab >= 0, lab, n).astype(np.int32)
         # pane extents on the page (for the scan bar)
@@ -210,10 +213,23 @@ class Plate(Scene):
         du, dv = (X2 - vx) * 2.0 * asp / R, -(Y2 - vy) * 2.0 / R
         r2 = np.hypot(du, dv)
         rw = np.hypot((X2 - 0.5 * cx) * 2.0 * asp / R, (Y2 - 0.5 * cy) * 2.0 / R)
-        raymask = (0.04 + 0.96 * _ss(tr.RO, tr.RF, rw)) * (1.0 - 0.35 * _ss(1.6, 2.6, rw))
-        th2 = np.arctan2(du, dv)
-        cth, sth = np.cos(th2).reshape(-1), np.sin(th2).reshape(-1)
-        rphase = nz.value2(cth * 2.2 + 7.0, sth * 2.2 - 3.0, seed + 8).astype(F32)
+        raymask = (0.03 + 0.97 * _ss(tr.RF - 0.04, tr.RF + 0.3, rw)) * np.exp(-np.maximum(rw - tr.RF, 0.0) / 1.2)
+        th2 = np.arctan2(du, dv).reshape(-1)
+        bin2 = (np.floor((th2 + math.pi) / TAU * NBIN).astype(np.int64) % NBIN).astype(np.int32)
+        rphase = nz.value2(np.cos(th2) * 2.2 + 7.0, np.sin(th2) * 2.2 - 3.0, seed + 8).astype(F32)
+        # beams: a few shafts of light, mostly falling sideways and down
+        rngb = np.random.default_rng(seed + 31)
+        nbm = 11
+        beam = dict(
+            th=(math.pi + rngb.uniform(-0.62, 0.62, nbm) * math.pi).astype(F32),
+            sg=np.radians(rngb.uniform(2.5, 8.0, nbm)).astype(F32),
+            dr=np.radians(rngb.uniform(2.0, 7.0, nbm)).astype(F32),
+            ph=(rngb.random(nbm) * TAU).astype(F32),
+            m=rngb.integers(1, 4, nbm).astype(F32),
+            pa=(rngb.random(nbm) * TAU).astype(F32),
+        )
+        thb = ((np.arange(NBIN) + 0.5) / NBIN * TAU - math.pi).astype(F32)
+        stri = (0.7 + 0.3 * nz.value1(np.arange(NBIN) * 0.35, seed + 12)).astype(F32)
         up = ((ys.astype(np.int64) // 2) * w2 + xs.astype(np.int64) // 2).reshape(-1).astype(np.int32)
         # ---- dust motes (periodic orbits)
         rng = np.random.default_rng(seed + 77)
@@ -236,12 +252,35 @@ class Plate(Scene):
         star_s = _star(max(2, int(R * 0.05)))
         star_m = _star(max(3, int(R * 0.09)))
         star_l = _star(max(6, int(R * 0.3)), 0.6)
+        # ---- engraved callouts: (zone, anchor u, v, side, row offset, label)
+        Rc, Rr = R / asp / f.sx, R / f.sy
+        ccol, crow = cx / f.sx, cy / f.sy
+        fl, fr = ccol - tr.RF * Rc - 3.0, ccol + tr.RF * Rc + 3.0
+        e_ = TAU / tr.N_PET / 2
+        specs = []
+        for zid, ang_, rad, side, text in (
+                (tr.Z_HEAD, -6 * e_, 0.66, -1, "LANCEOLAE"),
+                (tr.Z_SPAN, 5 * e_, G["r_sc"], 1, "ROTULAE"),
+                (tr.Z_RND, 7 * e_ + TAU / 72, G["r_c"], 1, "MARGARITAE")):
+            specs.append((zid, rad * math.sin(ang_), rad * math.cos(ang_), side, text))
+        labels = []
+        for zid, au, av, side, text in specs:
+            sel = zone == zid
+            if not sel.any():
+                continue
+            tx = fl if side < 0 else fr
+            if (side < 0 and tx - len(text) < 1) or (side > 0 and tx + len(text) > f.cols - 2):
+                continue
+            ay = crow - av * Rr - 0.5
+            labels.append((ccol + au * Rc - 0.5, ay, tx, round(ay), text,
+                           float(t_on[sel].min()) + 0.5, float(t_off[sel].max())))
         return dict(
-            R=R, cx=cx, cy=cy, h=h, w=w, n=n, zone=zone, area=G["area"], tone=tone,
+            labels=labels,
+            R=R, cx=cx, cy=cy, h=h, w=w, n=n, sy_=f.sy, zone=zone, area=G["area"], tone=tone,
             t_on=t_on, t_off=t_off, fl_k=fl_k, fl_ph=fl_ph, cu=cu, cv=cv,
             gtex=gtex, lab_idx=lab_idx, pxmin=pxmin, pxmax=pxmax, mold=mold,
             lab2=lab2, alpha2=alpha2, ray_idx=idx, ray_w=wk, raymask=raymask.reshape(-1).astype(F32),
-            r2=r2.reshape(-1).astype(F32), cth=cth.astype(F32), sth=sth.astype(F32), rphase=rphase,
+            r2=r2.reshape(-1).astype(F32), bin2=bin2, beam=beam, thb=thb, stri=stri, rphase=rphase,
             up=up, mote=mote, gx=gx, gy=gy, gxp=gxp, pcx=pcx, pcy=pcy,
             star_s=star_s, star_m=star_m, star_l=star_l,
         )
@@ -252,7 +291,7 @@ class Plate(Scene):
         dte = (tau - self.t_off) % T_LOOP
         lit = dti < dte
         ang = TAU * tau / T_LOOP
-        cloud = 0.8 + 0.34 * nz.value2(self.cu * 1.3 + 1.6 * math.cos(ang),
+        cloud = 0.74 + 0.46 * nz.value2(self.cu * 1.3 + 1.6 * math.cos(ang),
                                        self.cv * 1.3 + 1.6 * math.sin(ang), self.seed + 3)
         g = float(gain(tau))
         catch = np.clip(dti / 0.08, 0.0, 1.0)
@@ -278,6 +317,7 @@ class Plate(Scene):
     def render(self, f, t):
         tau = t % T_LOOP
         L, dti = self._pane_light(tau)
+        Lr = np.append(L, F32(0.0))          # ray emission ignores the lamp
         b = f.bar
         ig = 0.0
         bar_on = b is not None and b.active and b.strength > 0
@@ -285,24 +325,31 @@ class Plate(Scene):
             bx = float(b.x)
             dist = np.maximum(np.maximum(self.pxmin - bx, bx - self.pxmax), 0.0)
             cross = np.exp(-0.5 * (dist / (1.3 * b.width)) ** 2)
-            after = np.where(self.pxmax < bx, np.exp(-(bx - self.pxmax) / 0.1), 0.0)
-            L = L + b.strength * (1.3 * cross + 0.55 * after)
+            after = np.where(self.pxmax < bx, np.exp(-(bx - self.pxmax) / 0.05), 0.0)
+            L = L + b.strength * (1.25 * cross + 0.25 * after)
             ig = float(b.strength * math.exp(-((bx - 0.5) / 0.3) ** 2))
         Lx = np.append(L, F32(0.0))
         lum = f.lum
         np.multiply(Lx[self.lab_idx], self.gtex, out=lum)
         mean_l = float((L * self.area).sum() / max(float(self.area.sum()), 1.0))
-        lum += self.mold * (0.03 + 0.2 * min(mean_l, 1.2))
+        lum += self.mold * (0.12 + 0.45 * min(mean_l, 1.2))
         # ---- god rays
-        E = np.maximum(Lx[self.lab2] * self.alpha2 - 0.2, 0.0)
+        E = np.maximum(Lr[self.lab2] * self.alpha2 - 0.25, 0.0)
         acc = np.zeros_like(E)
         for wk, ix in zip(self.ray_w, self.ray_idx):
             acc += wk * E[ix]
         ang = TAU * tau / T_LOOP
-        dn = nz.value2(self.cth * 5.0 + 1.4 * math.cos(ang), self.sth * 5.0 + 1.4 * math.sin(ang), self.seed + 9)
+        bm = self.beam
+        prof = np.full(NBIN, 0.07, F32)
+        amp = 0.55 + 0.45 * np.sin(bm["m"] * ang + bm["pa"])
+        cen = bm["th"] + bm["dr"] * np.sin(ang + bm["ph"])
+        for j in range(cen.size):
+            d = (self.thb - cen[j] + math.pi) % TAU - math.pi
+            prof += amp[j] * np.exp(-(d / bm["sg"][j]) ** 2)
+        prof *= self.stri
         puff = 0.5 + 0.5 * np.sin(TAU * (self.r2 * 1.3 - 4.0 * tau / T_LOOP) + 6.0 * self.rphase)
-        dust = (0.06 + 2.2 * dn * dn * dn) * (0.7 + 0.3 * puff)
-        rays2 = acc * dust * self.raymask * (2.4 * (1.0 + 1.4 * ig))
+        rays2 = acc * prof[self.bin2] * (0.7 + 0.3 * puff) * self.raymask * (10.0 * (1.0 + 0.35 * ig))
+        rays2 = 0.95 * (1.0 - np.exp(-rays2))
         rays = rays2[self.up].reshape(lum.shape)
         lum += rays
         # ---- dust motes glittering in the beams
@@ -312,7 +359,7 @@ class Plate(Scene):
         xi = np.clip(mx_.astype(np.int64), 0, self.w - 1)
         yi = np.clip(my_.astype(np.int64), 0, self.h - 1)
         tw = (0.5 + 0.5 * np.sin(m["kt"] * ang + m["pt"])) ** 8
-        mv = rays[yi, xi] * m["g"] * (0.9 + 3.5 * tw)
+        mv = rays[yi, xi] * m["g"] * (1.2 + 4.5 * tw)
         np.maximum.at(lum, (yi, xi), mv.astype(F32))
         # ---- sparks: candles struck, blaze star, lamp glints
         new = np.flatnonzero(dti < 0.45)
@@ -323,10 +370,15 @@ class Plate(Scene):
         if bl > 0.02:
             self._stamp(lum, np.array([self.cx - 0.5]), np.array([self.cy - 0.5]), np.array([1.6 * bl]), self.star_l)
         if bar_on:
-            gi = b.strength * np.exp(-0.5 * ((self.gxp - b.x) / (2.0 * b.width)) ** 2)
+            gi = b.strength * np.exp(-0.5 * ((self.gxp - b.x) / (3.5 * b.width)) ** 2)
             ph = nz.hash2(np.arange(gi.size), np.full(gi.size, int(t * 12.0)), self.seed + 10)
             tw = (ph >> np.uint32(24)).astype(F32) / 255.0
-            gi = gi * (0.3 + 1.2 * tw * tw)
-            sel = np.flatnonzero(gi > 0.08)
+            gi = gi * (0.15 + 1.6 * tw ** 3)
+            sel = np.flatnonzero(gi > 0.12)
             if sel.size:
-                self._stamp(lum, self.gx[sel], self.gy[sel], 1.5 * gi[sel], self.star_m)
+                self._stamp(lum, self.gx[sel], self.gy[sel], 1.8 * gi[sel], self.star_m)
+        for ax, ay, tx, ty, text, t0, t1 in self.labels:
+            if t0 <= tau < t1:
+                f.leader(ax, ay, tx, ty, text, ink=0.8, dot="o")
+        lum[: self.sy_] *= 0.15
+        lum[-self.sy_:] *= 0.15
