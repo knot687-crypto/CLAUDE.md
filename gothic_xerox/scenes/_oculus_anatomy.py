@@ -53,7 +53,7 @@ LENS_EQ_S = math.sqrt(max(LF_R ** 2 - (_ze - LF_C) ** 2, 0.0))
 S_ROOT = 0.480                                   # iris root (angle of the chamber)
 Z_ROOT = 0.806
 IRIS_T = 0.034                                   # stroma thickness
-PUPIL_DARK, PUPIL_BRIGHT = 0.290, 0.105          # pupil radius: dark adapted / bright light
+PUPIL_DARK, PUPIL_BRIGHT = 0.205, 0.090          # pupil radius: dark adapted / bright light
 
 
 def lens_front(s):
@@ -147,7 +147,7 @@ def build_profile(seed=0):
     cv = np.where((d_cin - RC_IN) < 0.005, 0.85, cv)
     P[cornea] = cv[cornea]
 
-    P[cavity & inside] = 0.045                   # default: vitreous tone
+    P[cavity & inside] = 0.08                    # default: vitreous tone
     post = z < Z_ORA
     # fovea centralis: the retina thins to a pit on the posterior pole
     pit = 0.024 * np.exp(-(s / 0.045) ** 2) * (z < 0)
@@ -199,16 +199,16 @@ def build_profile(seed=0):
         rho > LENS_EQ_S * 0.0 + 0.70) & (rho < R_SCL_IN) & (s > LENS_EQ_S - 0.01)
     ang = np.arctan2(z - LENS_EQ_Z, s - LENS_EQ_S)
     fibres = np.abs(np.sin(ang * 26.0)) > 0.84
-    P[zon_zone] = np.where(fibres, 0.36, 0.04)[zon_zone]
+    P[zon_zone] = np.where(fibres, 0.42, 0.07)[zon_zone]
 
     # --- aqueous: anterior + posterior chambers (the iris is drawn at run time)
     aq = cavity & ~lens & ~cil & ~zon_zone & (z > lens_front(np.minimum(s, LF_R)) - 0.002) & (z > LENS_EQ_Z - 0.02)
-    P[aq] = 0.03
+    P[aq] = 0.07
     # --- vitreous body: faint fibrils, Cloquet's canal, hyaloid face
     vit = cavity & ~lens & ~cil & ~zon_zone & ~aq & (rho < r_ret_in) & ~ret & ~cho
     wisp = nz.fbm2(s * 6.0, z * 2.2, octaves=4, seed=seed + 11)
     cloq = np.exp(-((s - 0.035 * (1 - z)) / 0.03) ** 2) * (z < LENS_P)
-    vv = 0.045 + 0.08 * np.clip(wisp * 1.7 - 0.1, 0, 1) ** 2 + 0.05 * cloq
+    vv = 0.07 + 0.18 * np.clip(wisp * 1.7 - 0.1, 0, 1) ** 2 + 0.08 * cloq + 0.05 * (grain > 0.92)
     P[vit] = vv[vit]
     P[~inside] = 0.0
     return P.astype(F32)
@@ -305,17 +305,17 @@ def build_iris(seed=0):
     a = np.broadcast_to(a, (IRIS_NR, IRIS_NA))
     # radial trabeculae: wavy spokes (fewer, bolder ones in the pupillary zone)
     warp = 0.07 * nz.perlin2(a * 3.0, rho * 2.5, seed=seed + 21) + 0.025 * np.sin(rho * 9.0 + a * 2.0)
-    sp_out = 0.5 + 0.5 * np.cos((a + warp) * 46.0)
-    sp_in = 0.5 + 0.5 * np.cos((a + warp * 0.6) * 30.0)
-    spokes = np.where(rho < COLLARETTE, sp_in, sp_out) ** 2.2
+    sp_out = 0.5 + 0.5 * np.cos((a + warp) * 24.0)
+    sp_in = 0.5 + 0.5 * np.cos((a + warp * 0.6) * 16.0)
+    spokes = np.where(rho < COLLARETTE, sp_in, sp_out) ** 1.3
     jitter = nz.value2(a * 22.0, rho * 5.0, seed=seed + 22)
-    base = 0.24 + 0.50 * spokes * (0.55 + 0.45 * jitter)
+    base = 0.24 + 0.70 * spokes * (0.60 + 0.40 * jitter)
     # collarette: raised zig-zag ring
     rc = COLLARETTE + 0.028 * np.sin(a * 11.0 + 1.3) + 0.012 * np.sin(a * 23.0)
     coll = np.exp(-((rho - rc) / 0.028) ** 2)
-    base = np.maximum(base, 0.30 + 0.62 * coll)
+    base = np.maximum(base, 0.35 + 0.65 * coll)
     # pupillary zone darker and finer
-    base = np.where(rho < rc - 0.03, base * 0.72, base)
+    base = np.where(rho < rc - 0.03, base * 0.80, base)
     # crypts of Fuchs: dark radial lacunae either side of the collarette and at the periphery
     f1, _, cid = nz.worley2(a * 8.0, rho * 7.0, seed=seed + 24)
     zone = ((rho > rc + 0.03) & (rho < rc + 0.22)) | ((rho > 0.80) & (rho < 0.92))
@@ -327,9 +327,9 @@ def build_iris(seed=0):
         base = base - 0.30 * np.exp(-((rho - r0) / 0.014) ** 2) * brk
     # pupillary ruff: beaded pigment rim at the margin
     ruff = rho < 0.06
-    base = np.where(ruff, 0.10 + 0.45 * (np.sin(a * 120.0) > 0.3), base)
+    base = np.where(ruff, 0.55 + 0.40 * (np.sin(a * 60.0) > 0.0), base)
     # limbal darkening toward the root
-    base = base * (1.0 - 0.80 * np.clip((rho - 0.84) / 0.16, 0, 1) ** 1.4)
+    base = base * (1.0 - 0.92 * np.clip((rho - 0.80) / 0.20, 0, 1) ** 1.2)
     return np.clip(base, 0.02, 1.0).astype(F32)
 
 
@@ -400,8 +400,8 @@ def build_muscles(spacing, seed=0):
             ph = (i + 0.5) / nu * phiT
             ten = float(np.clip(1.0 - ph / tendon, 0.0, 1.0))           # 1 at the insertion
             grow = float(np.clip(ph / max(tendon * 1.6, 1e-3), 0.0, 1.0))
-            W = 0.86 * ten + 0.56 * (1 - ten)
-            H = 0.025 + 0.165 * grow ** 0.8
+            W = 0.84 * ten + 0.50 * (1 - ten)
+            H = 0.025 + 0.19 * grow ** 0.8
             sdir = math.cos(ph) * e1 + math.sin(ph) * e2                 # spine (unit sphere)
             tdir = -math.sin(ph) * e1 + math.cos(ph) * e2
             nv = max(int(W / spacing * 1.15), 6)
@@ -416,7 +416,7 @@ def build_muscles(spacing, seed=0):
             nrm = dirs + side * slope[:, None]
             nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
             fib = 0.5 + 0.5 * np.sin(v * math.pi * 6.0 + 0.7 * mid + 0.3 * math.sin(ph * 9))
-            alb = np.where(ten > 0.05, 0.80 + 0.12 * fib, 0.40 + 0.30 * fib)
+            alb = np.where(ten > 0.05, 0.62 + 0.14 * fib, 0.28 + 0.24 * fib)
             P_.append(pts.astype(F32))
             N_.append(nrm.astype(F32))
             A_.append(alb.astype(F32))
@@ -432,8 +432,8 @@ def build_muscles(spacing, seed=0):
         nu = max(int(L_free / spacing), 6)
         for i in range(nu):
             u = (i + 0.5) / nu
-            W = 0.56 * (1 - u) + 0.40 * u
-            H = (0.19 * (1 - u) + 0.16 * u) * (1.0 + 0.22 * math.sin(u * math.pi))
+            W = 0.50 * (1 - u) + 0.34 * u
+            H = (0.24 * (1 - u) + 0.21 * u) * (1.0 + 0.30 * math.sin(u * math.pi))
             C = C0 + tdir * (L_free * u)
             per = math.pi * (W + H) * 0.5
             nw = max(int(per / spacing * 1.15), 10)
@@ -445,11 +445,11 @@ def build_muscles(spacing, seed=0):
             fib = 0.5 + 0.5 * np.sin(np.cos(om) * math.pi * 6.0 + 0.7 * mid)
             P_.append(pts.astype(F32))
             N_.append(nrm.astype(F32))
-            A_.append((0.40 + 0.30 * fib).astype(F32))
+            A_.append((0.28 + 0.24 * fib).astype(F32))
             G_.append(np.full(nw, 0.25, F32))
             I_.append(np.full(nw, mid, np.int16))
         # ---------------------------------------------- cut end of the belly
-        Wc, Hc = 0.20, 0.08
+        Wc, Hc = 0.17, 0.105
         nr = max(int(Wc / spacing), 4)
         caps = []
         for j in range(nr + 1):
@@ -468,7 +468,8 @@ def build_muscles(spacing, seed=0):
         I_.append(np.full(len(cp), mid, np.int16))
         # label anchor: crest of the belly a little behind the tangent point
         Ca = C0 + tdir * (L_free * 0.22)
-        anchors[label] = ((Ca + hdir * 0.11).astype(F32), hdir.astype(F32))
+        Ha = (0.24 * 0.78 + 0.21 * 0.22) * (1.0 + 0.30 * math.sin(0.22 * math.pi)) * 0.5
+        anchors[label] = ((Ca + hdir * Ha).astype(F32), hdir.astype(F32))
         _ = rng  # (reserved for jitter; geometry is deterministic)
     pts = np.concatenate(P_).astype(F32)
     nrm = np.concatenate(N_).astype(F32)

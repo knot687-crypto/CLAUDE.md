@@ -81,7 +81,7 @@ class CityBuilder:
         self.buildings = []
         self.beacons = []        # (x, y, z, period, phase, size)
         self.searchlights = []   # (x, y, z, side)
-        self.pulses = []         # (cx, cz, hx, hz, y_top, apex, phase, speed)
+        self.pulses = []         # (cx, cz, hx, hz, y_top, apex, phase, speed, bid)
 
     # ------------------------------------------------------------- raw adds
     def seg(self, a, b, w, kind, bid=-1):
@@ -165,14 +165,14 @@ class CityBuilder:
 
     def courtyard_block(self, x0, x1, z0, z1, h, depth, bid, windows=0.05):
         """Perimeter block: a ring of wings around an open court."""
-        self.box(x0, x1, z0, z1, 0.0, h, bid, roof=False, windows=windows)
+        self.box(x0, x1, z0, z1, 0.0, h, bid, we=0.3, roof=False, windows=windows, face=0.6)
         ix0, ix1, iz0, iz1 = x0 + depth, x1 - depth, z0 + depth, z1 - depth
         C = [(ix0, iz0), (ix0, iz1), (ix1, iz1), (ix1, iz0)]   # reversed: walls face the court
         for (x, z) in C:
-            self.seg((x, 0.0, z), (x, h, z), 0.4, EDGE, bid)
-        self.poly([(x, h, z) for (x, z) in C], 0.5, ROOFLINE, bid, closed=True)
+            self.seg((x, 0.0, z), (x, h, z), 0.22, EDGE, bid)
+        self.poly([(x, h, z) for (x, z) in C], 0.42, ROOFLINE, bid, closed=True)
         for k in range(4):
-            self.facade(C[k], C[(k + 1) % 4], 0.0, h, bid, D_FACE * 0.6)
+            self.facade(C[k], C[(k + 1) % 4], 0.0, h, bid, D_FACE * 0.35)
         for (a0, a1, b0, b1) in ((x0, x1, z0, iz0), (x0, x1, iz1, z1), (x0, ix0, iz0, iz1), (ix1, x1, iz0, iz1)):
             self.roof_pts(a0, a1, b0, b1, h, bid)
 
@@ -209,13 +209,9 @@ class CityBuilder:
                 x = np.where(side, x0 + (xc - x0) * s, x1 + (xc - x1) * s)
                 self.points(np.stack([x, y0 + rise * s, u], 1), 0.8, ROOF, bid)
 
-    def pinnacle(self, x, z, y0, h, bid, w=0.5, s=None):
-        s = h * 0.12 if s is None else s
-        yb = y0 + h * 0.55
-        top = (x, y0 + h, z)
-        self.seg((x, y0, z), (x, yb, z), w * 0.8, SPIRE, bid)
-        for (dx, dz) in ((-s, -s), (s, -s), (s, s), (-s, s)):
-            self.seg((x + dx, yb, z + dz), top, w, SPIRE, bid)
+    def pinnacle(self, x, z, y0, h, bid, w=0.5):
+        """A pinnacle reads as a single bright spike at this scale."""
+        self.seg((x, y0, z), (x, y0 + h, z), w, SPIRE, bid)
 
     def spire(self, cx, cz, r, y0, apex, bid, sides=8, w=0.7, bands=2, faces=0.05):
         ang = np.linspace(0, math.tau, sides, endpoint=False) + (math.pi / sides if sides == 4 else 0.0)
@@ -241,9 +237,9 @@ class CityBuilder:
             self.points(np.stack([cx + rr * np.cos(a), y0 + (apex - y0) * s, cz + rr * np.sin(a)], 1), 0.9,
                         FACADE, bid)
 
-    def lantern(self, cx, cz, r, y0, y1, bid, w=0.55):
-        """Open octagonal crown (ribs + rings) under a spire."""
-        ang = np.linspace(0, math.tau, 8, endpoint=False)
+    def lantern(self, cx, cz, r, y0, y1, bid, w=0.55, sides=8):
+        """Open crown (ribs + rings) under a spire."""
+        ang = np.linspace(0, math.tau, sides, endpoint=False) + (math.pi / sides if sides == 4 else 0.0)
         lo = [(cx + r * math.cos(a), y0, cz + r * math.sin(a)) for a in ang]
         hi = [(cx + r * math.cos(a), y1, cz + r * math.sin(a)) for a in ang]
         for p, q in zip(lo, hi):
@@ -291,7 +287,7 @@ class CityBuilder:
     def house(self, x0, x1, z0, z1, h):
         bid = self.new_building(0.5 * (x0 + x1), 0.5 * (z0 + z1), h, h, 0)
         along_x = (x1 - x0) >= (z1 - z0)
-        self.box(x0, x1, z0, z1, 0.0, h, bid, we=0.5, roof=False, windows=0.06, face=0.9)
+        self.box(x0, x1, z0, z1, 0.0, h, bid, we=0.3, roof=False, windows=0.06, face=0.9)
         short = (z1 - z0) if along_x else (x1 - x0)
         rise = short * (0.45 + 0.35 * self.rng.random())
         self.gable(x0, x1, z0, z1, h, rise, bid, along_x=along_x, w=0.5)
@@ -301,7 +297,7 @@ class CityBuilder:
         """Mid-rise block with a flat roof and a rooftop structure."""
         rng = self.rng
         bid = self.new_building(0.5 * (x0 + x1), 0.5 * (z0 + z1), h, h, 1)
-        self.box(x0, x1, z0, z1, 0.0, h, bid, windows=0.07)
+        self.box(x0, x1, z0, z1, 0.0, h, bid, we=0.36, windows=0.07)
         r = rng.random()
         m = 0.22 * min(x1 - x0, z1 - z0)
         if r < 0.4:
@@ -321,8 +317,8 @@ class CityBuilder:
         rng = self.rng
         cx, cz = 0.5 * (x0 + x1), 0.5 * (z0 + z1)
         hx, hz = 0.5 * (x1 - x0), 0.5 * (z1 - z0)
-        tiers = 2 if h < 45 else (3 if h < 75 else 4)
-        cuts = np.sort(rng.uniform(0.5, 0.82, tiers - 1))
+        tiers = 1 if h < 58 else 2
+        cuts = np.sort(rng.uniform(0.62, 0.8, tiers - 1))
         bounds = [0.0] + [float(h * c) for c in cuts] + [h]
         bid = self.new_building(cx, cz, h, h, 2 + int(gothic))
         shrink = 1.0
@@ -331,12 +327,8 @@ class CityBuilder:
             y0, y1 = bounds[k], bounds[k + 1]
             sx, sz = hx * shrink, hz * shrink
             last = k == tiers - 1
-            self.box(cx - sx, cx + sx, cz - sz, cz + sz, y0, y1, bid, we=0.7, windows=0.09 if not last else 0.05,
+            self.box(cx - sx, cx + sx, cz - sz, cz + sz, y0, y1, bid, we=0.85, windows=0.09 if not last else 0.05,
                      roof=True)
-            if gothic and k > 0:
-                px, pz = hx * prev, hz * prev
-                for (dx, dz) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                    self.pinnacle(cx + dx * (px - 0.5), cz + dz * (pz - 0.5), y0, 3.0 + 0.07 * h, bid)
             prev = shrink
             shrink *= rng.uniform(0.66, 0.8)
         sx, sz = hx * prev, hz * prev
@@ -345,24 +337,19 @@ class CityBuilder:
             yl = bounds[-2]
             ht = h - yl
             C = [(cx - sx, cz - sz), (cx + sx, cz - sz), (cx + sx, cz + sz), (cx - sx, cz + sz)]
-            for k in range(4):
-                wd = 2 * (sx if k % 2 == 0 else sz)
-                nl = max(int(wd / 4.0), 1)
-                if wd > 5.0:
-                    self.lancets(C[k], C[(k + 1) % 4], yl + ht * 0.3, ht * 0.55, nl, bid)
             for (dx, dz) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
                 self.pinnacle(cx + dx * (sx - 0.3), cz + dz * (sz - 0.3), h, 4.0 + 0.07 * h, bid, w=0.6)
             r = min(sx, sz) * 0.72
             y = h
-            if h > 60 and rng.random() < 0.7:
-                self.lantern(cx, cz, r, h, h + 0.12 * h, bid)
+            if h > 72 and rng.random() < 0.6:
+                self.lantern(cx, cz, r, h, h + 0.1 * h, bid, sides=4)
                 y = h + 0.12 * h
             apex = y + h * rng.uniform(0.28, 0.45)
-            self.spire(cx, cz, r, y, apex, bid, sides=8 if rng.random() < 0.6 else 4, bands=2 + int(h > 70))
+            self.spire(cx, cz, r, y, apex, bid, sides=4, bands=0, w=0.55)
             top = apex + 2.5
             self.beacons.append((cx, top + 0.6, cz, 1.1 + 0.6 * rng.random(), rng.random(), 1.4))
             if h > 50:
-                self.pulses.append((cx, cz, hx, hz, h, apex, rng.random() * 30.0, 9.0 + rng.random() * 7.0))
+                self.pulses.append((cx, cz, hx, hz, h, apex, rng.random() * 30.0, 9.0 + rng.random() * 7.0, bid))
         else:
             if rng.random() < 0.65:
                 ah = h + 7.0 + rng.random() * 12.0
@@ -443,7 +430,7 @@ class CityBuilder:
                 self.pinnacle(-26.5 + dx * 5.4, cz + dz * 4.9, 36, 7.0, bid, w=0.6)
                 self.pinnacle(-26.5 + dx * 4.4, cz + dz * 3.9, 60, 10.0, bid, w=0.65)
             self.lantern(-26.5, cz, 3.7, 60.0, 67.0, bid, w=0.6)
-            self.spire(-26.5, cz, 3.7, 67.0, 112.0, bid, sides=8, w=0.8, bands=4)
+            self.spire(-26.5, cz, 3.7, 67.0, 112.0, bid, sides=8, w=0.8, bands=2)
             self.beacons.append((-26.5, 115.0, cz, 1.5, 0.0 if side == 0 else 0.5, 1.7))
             self.searchlights.append((-26.5, 62.0, cz, float(side)))
         # west front: portals + great rose between the towers
@@ -513,34 +500,23 @@ class CityBuilder:
                     pattern = "1" if rng.random() < 0.75 else rng.choice(["2x", "2z"])
                     for (lx0, lx1, lz0, lz1) in self.split(x0, x1, z0, z1, pattern):
                         m = 1.3
-                        h = (46.0 + 50.0 * core) * math.exp(rng.normal(0, 0.16))
-                        h = float(np.clip(h, 40.0, 98.0))
+                        h = (44.0 + 46.0 * core) * math.exp(rng.normal(0, 0.16))
+                        h = float(np.clip(h, 40.0, 90.0))
                         lx0, lx1, lz0, lz1 = lx0 + m, lx1 - m, lz0 + m, lz1 - m
                         if pattern != "1" and rng.random() < 0.4:
                             self.slab(lx0, lx1, lz0, lz1, h * 0.75)
                         else:
                             self.tower(lx0, lx1, lz0, lz1, h, gothic=rng.random() < 0.65)
                     continue
-                base = 10.0 + 16.0 * math.exp(-((r - 50.0) / 30.0) ** 2)
-                if r > 66:
-                    pattern = rng.choice(["court", "4", "2x", "2z"], p=[0.5, 0.3, 0.1, 0.1])
-                else:
-                    pattern = rng.choice(["1", "2x", "2z", "court"], p=[0.35, 0.25, 0.25, 0.15])
-                if pattern == "court":
-                    h = float(np.clip(base * math.exp(rng.normal(0, 0.2)), 8.0, 20.0))
-                    self.courtyard_block(x0 + 0.8, x1 - 0.8, z0 + 0.8, z1 - 0.8, h, 3.8,
+                if r > 60 or rng.random() < 0.3:
+                    # perimeter block around a courtyard (sometimes open on one side)
+                    h = float(np.clip((9.0 + 9.0 * math.exp(-((r - 55.0) / 25.0) ** 2))
+                                      * math.exp(rng.normal(0, 0.15)), 7.0, 19.0))
+                    self.courtyard_block(x0 + 0.9, x1 - 0.9, z0 + 0.9, z1 - 0.9, h, 3.9,
                                          self.new_building(cx, cz, h, h, 6))
                     continue
-                for (lx0, lx1, lz0, lz1) in self.split(x0, x1, z0, z1, pattern):
-                    m = 0.8
-                    lx0, lx1, lz0, lz1 = lx0 + m, lx1 - m, lz0 + m, lz1 - m
-                    if lx1 - lx0 < 3.0 or lz1 - lz0 < 3.0:
-                        continue
-                    h = float(np.clip(base * math.exp(rng.normal(0, 0.3)), 6.0, 30.0))
-                    if h < 12.0:
-                        self.house(lx0, lx1, lz0, lz1, h * 0.85)
-                    else:
-                        self.hall(lx0, lx1, lz0, lz1, h)
+                h = float(np.clip(20.0 * math.exp(rng.normal(0, 0.2)), 14.0, 30.0))
+                self.hall(x0 + 1.0, x1 - 1.0, z0 + 1.0, z1 - 1.0, h)
         return self.finish()
 
     def split(self, x0, x1, z0, z1, pattern):
@@ -579,14 +555,14 @@ class CityBuilder:
                     roof=np.array([d["roof"] for d in b], F32), top=np.array([d["top"] for d in b], F32),
                     kind=np.array([d["kind"] for d in b], np.int32))
         return dict(
-            SA=A2, SB=B2, SW=W[idx], SK=K[idx], SBID=BID[idx],
+            SA=A2, SB=B2, SW=W[idx], SK=K[idx], SBID=BID[idx], SL=L[idx].astype(F32),
             P=P, PW=np.concatenate(self.PW).astype(F32), PK=np.concatenate(self.PK),
             PBID=np.concatenate(self.PBID),
             WP=WP, WBID=np.concatenate(self.WBID) if self.WBID else np.zeros(0, np.int32),
             bld=info,
             beacons=np.array(self.beacons, F32).reshape(-1, 6),
             searchlights=np.array(self.searchlights, F32).reshape(-1, 4),
-            pulses=np.array(self.pulses, F32).reshape(-1, 8),
+            pulses=np.array(self.pulses, F32).reshape(-1, 9),
         )
 
 
@@ -613,11 +589,11 @@ def traffic(seed=7):
                 else:
                     o = (c + off, -ext if side > 0 else ext)
                     d = (0.0, float(side))
-                lanes.append((o[0], o[1], d[0], d[1], 2 * ext, int(rng.integers(4, 9)), rng.uniform(7.0, 12.0)))
+                lanes.append((o[0], o[1], d[0], d[1], 2 * ext, int(rng.integers(6, 12)), rng.uniform(8.0, 13.0)))
     for zo in (-4.0, -2.4, 2.4, 4.0):
         side = 1 if zo > 0 else -1
         o = (-ext if side > 0 else ext, zo)
-        lanes.append((o[0], o[1], float(side), 0.0, 2 * ext, int(rng.integers(10, 15)), rng.uniform(12.0, 16.0)))
+        lanes.append((o[0], o[1], float(side), 0.0, 2 * ext, int(rng.integers(14, 20)), rng.uniform(13.0, 17.0)))
     rows = []
     for li, (ox, oz, dx, dz, L, n, v) in enumerate(lanes):
         s0 = (np.arange(n) + rng.random(n) * 0.7) / n * L
