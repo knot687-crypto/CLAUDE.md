@@ -74,8 +74,8 @@ def build(u, v, R, cw, ch):
 
     S = np.full(rho.shape, BIG, F32)
     pid = np.full(rho.shape, -1, np.int64)
-    big = R >= 92.0        # level of detail: extra leading on large canvases
-    mid = R >= 60.0
+    big = R >= 118.0       # level of detail: extra leading on large canvases
+    mid = R >= 96.0
     w_main = 1.2 + 0.008 * R
     w_mull = 0.7 + 0.004 * R
     w_lead = 0.5
@@ -99,11 +99,15 @@ def build(u, v, R, cw, ch):
     sd_foil = np.hypot(X6 - rl, Y6) - pl
     inner = rho < RA
     un(np.where(inner, -sd_foil - 0.45 * px, BIG))
-    un(np.abs(rho - rc) - hw(ru, rv, w_lead, k_lead))
-    phi6e, _ = fold(a, 6, TAU / 12)
-    d6 = np.where((rho > rc) & inner, np.abs(rho * np.sin(phi6e)), BIG)
-    un(d6 - hw(tu, tv, w_lead, k_lead))
-    pid = np.where(inner, np.where(rho < rc, 0, 10 + k6), pid)
+    if mid:  # leaded centre and lobes
+        un(np.abs(rho - rc) - hw(ru, rv, w_lead, k_lead))
+        phi6e, _ = fold(a, 6, TAU / 12)
+        d6 = np.where((rho > rc) & inner, np.abs(rho * np.sin(phi6e)), BIG)
+        un(d6 - hw(tu, tv, w_lead, k_lead))
+        pid = np.where(inner, np.where(rho < rc, 0, 10 + k6), pid)
+    else:   # one glass with a dark boss
+        un(rho - (1.2 + 0.02 * R) * px)
+        pid = np.where(inner, 0, pid)
 
     # -------------------------------------------------------------- petals
     xs, ys, ra, cy, apex = arch()
@@ -114,7 +118,7 @@ def build(u, v, R, cw, ch):
     YP = np.abs(YPs)
     zone_p = (rho >= RA) & (rho < RB)
     # mullions on the sector edges, tapering out like the spokes of a wheel
-    w_in, w_out = w_mull, w_mull + 1.2 + 0.012 * R
+    w_in, w_out = w_mull, w_mull + 0.5 + 0.01 * R
     phiE, kE = fold(a, N_PET, al / 2)
     XE = rho * np.cos(phiE)
     YE = rho * np.sin(phiE)
@@ -139,7 +143,7 @@ def build(u, v, R, cw, ch):
     r_sr, r_sc = best
     qs = np.hypot(XE - r_sc, YE)
     un(np.where(zone_p, np.maximum(S_arch, r_sr - qs), BIG))
-    if r_sr * R > 7.0:  # quatrefoil cusping inside the circles
+    if r_sr * R > 9.5:  # quatrefoil cusping inside the circles
         psi = np.arctan2(YE, XE - r_sc)
         psi = psi - (TAU / 4) * np.floor(psi / (TAU / 4) + 0.5)
         sd4 = np.hypot(qs * np.cos(psi) - 0.52 * r_sr, qs * np.sin(psi)) - 0.5 * r_sr
