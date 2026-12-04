@@ -29,7 +29,6 @@ import math
 import numpy as np
 
 from ..engine import noise as nz
-from ..engine import sdf as S
 
 F32 = np.float32
 

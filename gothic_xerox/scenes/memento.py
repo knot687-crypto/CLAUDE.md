@@ -1,8 +1,8 @@
 """Plate VI -- MEMENTO MORI: a skull by candle light.
 
 An anatomical human skull floats in the dark beside a single tallow candle.
-The flame is the only key light -- low, to the left and a little in front --
-so the bone is carved out of black by one warm, flickering source: orbits
+The flame is the only key light -- at the height of the orbits, to the left
+and in front -- so the bone is carved out of black by one warm, flickering source: orbits
 and nasal cavity sink to pitch, the brow and cheekbones throw shadows, a
 faint cool rim keeps the far side from vanishing entirely.  Below, a
 banderole bears the vanitas inscription.
@@ -35,11 +35,11 @@ Scan bar
 Technique
     * _memento_skull: cranium and mandible as SDFs, sampled once into
       shuffled surface point clouds (octree-refined sampler + one Newton
-      step, ~0.8 s, class-level cache) with normals, baked AO, cavity
+      step, ~0.6 s, class-level cache) with normals, baked AO, cavity
       darkening and albedo (mottling, sutures, foramina, enamel).
     * Per frame: rigid transforms (cranium; mandible about the TMJ), a
-      shuffled prefix of each cloud sized to the canvas (~1.2 px between
-      points), back faces culled.
+      shuffled prefix of each cloud sized to the canvas (~1.35 px between
+      points, 2x2 stamps), back faces culled.
     * Candle light: point light with distance falloff; cast shadows from a
       shadow map rendered *from the flame* (light-space perspective splat of
       the light-facing points with zsplat_fast, depth compare with bias);
@@ -49,8 +49,10 @@ Technique
       far side.
     * Flame: analytic teardrop with a dark wick notch, overexposed core,
       lean/stretch driven by the same noise as the light jitter; two-level
-      halo.  Smoke: curl-noise particles emitted at the flame tip and drawn
-      as one filament in emission order (torn where it stretches).
+      halo.  Smoke: particles emitted at the flame tip, advected by an
+      analytic curl field (stream function of travelling waves; laminar
+      near the wick, turbulent higher up) and drawn as one filament in
+      emission order (torn and faded where it stretches).
     * Banderole: a waving band with swallow-tailed ends drawn into the light
       buffer (edges catch the candle light, falling off to the right); the
       letter-spaced crawl is stamped as overlay glyphs following the band.
@@ -74,16 +76,16 @@ SPACING = 0.016
 # choreography: (time s, yaw deg, pitch deg, roll deg) -- periodic Catmull-Rom
 # yaw < 0 turns the face towards the candle (screen left); pitch > 0 nods down
 KEYS = [
-    (0.0, -33.0, 5.0, -3.0),
-    (4.5, -35.0, 8.0, -4.0),
-    (9.0, 0.0, 1.0, 1.0),
-    (12.5, 27.0, 3.0, 4.0),
-    (16.5, 30.0, -2.0, 5.0),
+    (0.0, -21.0, 5.0, -3.0),
+    (4.5, -24.0, 8.0, -4.0),
+    (9.0, 4.0, 1.0, 1.0),
+    (12.5, 33.0, 3.0, 4.0),
+    (16.5, 36.0, -2.0, 5.0),
     (19.5, 14.0, -6.0, 2.0),
     (21.5, 6.0, -11.0, -1.0),
     (24.0, -6.0, 9.0, -2.0),
-    (28.0, -28.0, 3.0, -4.0),
-    (32.5, -37.0, 7.0, -3.0),
+    (28.0, -18.0, 3.0, -4.0),
+    (32.5, -26.0, 7.0, -3.0),
 ]
 
 # banderole inscription (letter-spaced, ASCII only)
@@ -162,7 +164,7 @@ class Plate(Scene):
     XEROX = {"grain": 0.04, "vignette": 0.34, "dust": 36, "specks": 0.003}
 
     D = 9.0                                   # camera distance (dm)
-    FLAME = np.array([-1.62, -0.22, 0.62])    # flame centre, camera space (dm)
+    FLAME = np.array([-1.50, 0.08, 1.20])     # flame centre, camera space (dm)
     PIVOT = np.array([0.0, -0.25, -0.05])     # nod / turn pivot (atlas), skull space
     CENTRE = np.array([0.0, 0.17, 0.02])      # skull space point placed at the origin
     RIM = np.array([0.62, 0.55, -0.56])       # cool rim light direction
@@ -179,15 +181,15 @@ class Plate(Scene):
     def setup(self, f):
         m = self.model()
         w, h = f.w, f.h
-        s = min(h * 0.30, w / 4.4)
+        s = min(h * 0.32, w / 4.3)
         self.s = s
         self.fpx = s * self.D
         self.cx = w * 0.5 + 0.30 * s
-        self.cy = h * 0.39
+        self.cy = h * 0.395
         # point budget: ~1.2 px between neighbouring points on screen
         e = s * SPACING
-        frac = min(1.0, max(0.15, (e / 1.2) ** 2))
-        self.size = 2 if e / math.sqrt(frac) < 1.45 else 3
+        frac = min(1.0, max(0.12, (e / 1.35) ** 2))
+        self.size = 2 if e / math.sqrt(frac) < 1.5 else 3
         cr, md = m["cranium"], m["mandible"]
         nc = int(cr["p"].shape[0] * frac)
         nm = int(md["p"].shape[0] * frac)
@@ -199,13 +201,13 @@ class Plate(Scene):
         self.ao = cat("ao")
         self.cav = cat("cav")
         self.tooth = cat("tooth")
-        self.flat = (self.alb * (0.55 + 0.45 * self.ao) * (0.25 + 0.75 * self.cav)).astype(F32)
+        self.flat = (0.72 * self.alb * (0.6 + 0.4 * self.ao) * self.cav ** 1.5).astype(F32)
         self.n = nc + nm
         self.P = np.empty((self.n, 3), F32)
         self.N = np.empty((self.n, 3), F32)
         # shadow map: occluders use every k-th point (~0.024 dm apart)
-        self.SM = 150
-        self.sstride = max(1, int(round(frac / 0.45)))
+        self.SM = 112
+        self.sstride = max(1, int(round(frac / 0.28)))
         self.rim_dir = (self.RIM / np.linalg.norm(self.RIM)).astype(F32)
         # candle drips (static), pixel units relative to the stick width
         rng = np.random.default_rng(self.seed + 61)
@@ -214,8 +216,9 @@ class Plate(Scene):
         self.runs = [(float(rng.uniform(-0.3, 0.3)), float(rng.uniform(0.8, 3.2))) for _ in range(3)]
         # banderole geometry (pixels)
         self.rib_xa, self.rib_xb = w * 0.15, w * 0.85
-        self.rib_y = h * 0.865
-        self.rib_hb = max(8.0, min(14.0, h * 0.062))
+        self.rib_row = int(h * 0.885 / f.sy)
+        self.rib_y = (self.rib_row + 0.5) * f.sy
+        self.rib_hb = 2.0 * f.sy
         self.u = ((np.arange(w, dtype=F32) + 0.5) / w)
 
     def reset(self):
@@ -247,7 +250,7 @@ class Plate(Scene):
     def flame(self, t, p):
         """Flicker: intensity, light jitter (dm), flame lean and stretch."""
         g = _env(p, 19.0, 24.5, 0.6, 1.5)          # the draught during the laugh
-        a = _n1(t * 6.1, 11) + 0.6 * _n1(t * 14.3, 12)
+        a = _n1(t * 3.7, 11) + 0.35 * _n1(t * 8.3, 12)
         b = _n1(t * 1.3, 13)
         I = 1.0 + 0.16 * a + 0.10 * b - g * (0.22 + 0.25 * (_n1(t * 9.0, 14) + 0.5))
         lean = 0.9 * _n1(t * 2.2, 15) + 0.5 * _n1(t * 7.7, 16) + g * 1.6 * _n1(t * 4.0, 17)
@@ -262,9 +265,12 @@ class Plate(Scene):
         dt = min(max(dt, 0.0), 0.1)
         rate = 50.0
         n = self.sm_pos.shape[0]
-        _, lean, stretch, F = self.flame(t, t % LOOP)
-        tip = np.array([F[0] + 0.05 * lean * 0.2, F[1] + 0.23 * stretch], F32)
+        _, lean, stretch, _ = self.flame(t, t % LOOP)
+        F = self.FLAME
+        tip = np.array([F[0] + 0.02 * lean, F[1] + 0.25 * stretch], F32)
         k1 = int(math.floor(t * rate))
+        if k1 < self.sm_k - 1:                   # time ran backwards: start afresh
+            self.reset()
         if k1 - self.sm_k > n:
             self.sm_k = k1 - n
         while self.sm_k < k1:
@@ -277,10 +283,10 @@ class Plate(Scene):
         if np.any(live):
             P = self.sm_pos[live]
             A = self.sm_age[live]
-            vx, vy = nz.curl2(P[:, 0] * 2.2, P[:, 1] * 2.2 - t * 0.35, t * 0.25, seed=21)
-            turb = 0.030 * np.clip((A - 0.15) / 1.2, 0.0, 1.0)
+            vx, vy = _curl(P[:, 0], P[:, 1], t)
+            turb = 0.12 * np.clip((A - 0.12) / 0.9, 0.0, 1.0)
             P[:, 0] += (vx * turb + 0.05 * np.clip(A - 1.0, 0.0, 2.0)) * dt
-            P[:, 1] += (vy * turb * 0.6 + 0.42 + 0.25 * np.exp(-A * 1.5)) * dt
+            P[:, 1] += (vy * turb * 0.7 + 0.20 + 0.25 * np.exp(-A * 2.0)) * dt
             self.sm_pos[live] = P
         self.sm_age += dt
 
@@ -298,8 +304,8 @@ class Plate(Scene):
         yaw, pitch, roll, jaw = self.pose(p)
         I, lean, stretch, F = self.flame(t, p)
         self.draw_skull(f, t, yaw, pitch, roll, jaw, I, F)
-        fx, fy, _ = self.proj(F)
-        sc = self.fpx / (self.D - F[2])
+        fx, fy, _ = self.proj(self.FLAME)       # the candle stands still; the light jitters
+        sc = self.fpx / (self.D - self.FLAME[2])
         self.draw_halo(f, fx, fy, sc, I)
         mz = self.moth_pos(t)
         if mz[2] < F[2]:
@@ -374,14 +380,15 @@ class Plate(Scene):
             sh = np.clip(1.0 - (zq - dm - 0.05) / 0.05, 0.0, 1.0)
             lit[li] *= sh
         band = 0.45 * lit + 0.55 * (np.floor(lit * 4.0 + 0.35) * 0.25)
-        atten = I * 1.25 / (0.35 + 0.65 * dv)
+        atten = I * 1.75 / (0.40 + 0.60 * dv)
         key = band * atten
         alb = self.alb[idx]
         ao = self.ao[idx]
         cav = self.cav[idx]
-        val = alb * cav * (0.02 + key * (0.4 + 0.6 * ao))
+        fill = 0.07 * I * np.clip(0.5 + 0.5 * nl, 0.0, 1.0) * ao
+        val = alb * cav * (0.02 + fill + key * (0.4 + 0.6 * ao))
         fres = 1.0 - np.clip(np.einsum("ij,ij->i", Nv, Vn), 0.0, 1.0)
-        rim = fres * fres * fres * np.clip(Nv @ self.rim_dir, 0.0, 1.0) * 0.30 * cav
+        rim = fres ** 2 * np.clip(Nv @ self.rim_dir + 0.15, 0.0, 1.0) * 0.55 * cav
         val += rim
         tooth = self.tooth[idx]
         if np.any(tooth):
@@ -417,10 +424,10 @@ class Plate(Scene):
         if bar is not None and bar.active and bar.strength > 0:
             u = self.u[x0:x1]
             core, halo = bar.profiles(u)
-            trail = np.where(u < bar.x, np.exp(-(bar.x - u) / 0.05), 0.0) * bar.strength
-            bl = np.clip(core * 1.2 + halo * 0.35 + trail * 0.8, 0.0, 1.0).astype(F32)
+            trail = np.where(u < bar.x, np.exp(-(bar.x - u) / 0.035), 0.0) * bar.strength
+            bl = np.clip(core * 1.2 + trail * 0.9, 0.0, 1.0).astype(F32)
             flat = self.flat[idx][o]
-            img = img + bl[None, :] * (flat * 1.05 - img)
+            img = img + bl[None, :] * (flat - img)
             self.track_bar(t, bar, x0 / w, x1 / w)
         img[~cov] = 0.0
         sub = f.lum[y0:y1, x0:x1]
@@ -446,25 +453,29 @@ class Plate(Scene):
         R, T = self.pose_R, self.pose_T
         fl = 0.85 + 0.15 * (_n1(t * 3.1, 31) + 0.5)
         for side in (-1.0, 1.0):
-            q = np.array([side * 0.225, 0.155, 0.53]) @ R.T + T
-            x, y, z = self.proj(q)
-            xi, yi = int(x) - x0, int(y) - y0
-            if not (0 <= yi < dep.shape[0] and 0 <= xi < dep.shape[1]):
+            # deepest visible point along the orbit's axis (parallax hides
+            # the deepest one behind the medial wall when the skull turns)
+            for ox, oy, oz in ((0.245, 0.16, 0.58), (0.275, 0.163, 0.66), (0.30, 0.165, 0.74)):
+                q = np.array([side * ox, oy, oz]) @ R.T + T
+                x, y, z = self.proj(q)
+                xi, yi = int(x) - x0, int(y) - y0
+                if 0 <= yi < dep.shape[0] and 0 <= xi < dep.shape[1] and dep[yi, xi] > z - 0.06:
+                    break
+            else:
                 continue
-            if dep[yi, xi] < z - 0.04:      # hidden behind the rim / brow
-                continue
-            rs.glow(f.lum, x, y, 1.1, v=2.2 * k * fl)
-            rs.glow(f.lum, x, y, 3.5, v=0.30 * k * fl)
+            r = max(0.03 * self.s, 1.7)
+            rs.glow(f.lum, x, y, r, v=2.6 * k * fl)
+            rs.glow(f.lum, x, y, 2.6 * r, v=0.35 * k * fl)
 
     # ---------------------------------------------------------------- candle
     def draw_halo(self, f, fx, fy, sc, I):
-        rs.glow(f.lum, fx, fy - 0.08 * sc, 0.16 * sc, v=0.38 * I)
-        rs.glow(f.lum, fx, fy - 0.05 * sc, 0.55 * sc, v=0.075 * I)
+        rs.glow(f.lum, fx, fy - 0.08 * sc, 0.12 * sc, v=0.32 * I)
+        rs.glow(f.lum, fx, fy - 0.05 * sc, 0.42 * sc, v=0.03 * I)
 
     def draw_candle(self, f, fx, fy, sc, I):
         w, h = f.w, f.h
         Wc = 0.25 * sc
-        top = fy + 0.15 * sc
+        top = fy + 0.17 * sc
         bot = min(self.rib_y + self.rib_hb, h - 1.0)
         x0 = max(int(fx - Wc * 1.2), 0)
         x1 = min(int(fx + Wc * 1.2) + 1, w)
@@ -486,19 +497,19 @@ class Plate(Scene):
         rel = (xs - fx) / Wc
         inside = (rel > -hl) & (rel < hr) & (dy > 0)
         # translucent wax: glow from the flame sinking down the stick
-        glow = 0.06 + 0.9 * I * np.exp(-dy / 0.9)
+        glow = 0.10 + 0.85 * I * np.exp(-dy / 1.1) + 0.12 * I * np.exp(-dy / 5.0)
         across = 1.0 - 0.35 * (rel / 0.5) ** 2
         val = glow * across
         for rx, ln in self.runs:
             val = val + 0.25 * I * np.exp(-((rel - rx) / 0.06) ** 2) * np.exp(-dy / ln) * (dy > 0.1)
         edge = inside & ~((rel - 1.0 / Wc > -hl) & (rel + 1.0 / Wc < hr))
-        val = np.where(edge, np.maximum(val * 1.6, 0.22 * I * np.exp(-dy / 3.0) + 0.05), val)
+        val = np.where(edge, np.maximum(val * 1.6, 0.32 * I * np.exp(-dy / 4.0) + 0.10), val)
         # the melt pool / crater at the top
         ex = rel / 0.5
         ey = (ys - top) / (Wc * 0.17)
         rr = ex * ex + ey * ey
         pool = rr < 1.0
-        val = np.where(pool, 1.05 * I, val)
+        val = np.where(pool, 0.62 * I, val)
         rim = (rr >= 1.0) & (rr < 1.9) & (ey < 0.3)
         val = np.where(rim, 0.55 * I, val)
         m = inside | pool | rim
@@ -507,9 +518,9 @@ class Plate(Scene):
 
     def draw_flame(self, f, fx, fy, sc, I, lean, stretch):
         w, h = f.w, f.h
-        H = 0.36 * sc * stretch
-        Wf = 0.075 * sc
-        base = fy + 0.14 * sc
+        H = 0.42 * sc * stretch
+        Wf = 0.095 * sc
+        base = fy + 0.11 * sc
         x0 = max(int(fx - Wf * 2.5 - abs(lean) * H * 0.3), 0)
         x1 = min(int(fx + Wf * 2.5 + abs(lean) * H * 0.3) + 1, w)
         y0 = max(int(base - H - 2), 0)
@@ -544,8 +555,8 @@ class Plate(Scene):
         x2, y2, _ = self.proj(M2)
         hd = math.atan2(y2 - y, x2 - x)
         flap = abs(math.cos(TAU * 6.5 * t))
-        span = 0.16 * sm * (0.30 + 0.70 * flap)
-        ln = 0.10 * sm
+        span = 0.20 * sm * (0.30 + 0.70 * flap)
+        ln = 0.12 * sm
         c, s = math.cos(hd), math.sin(hd)
         fwd = np.array([c, s])
         sd = np.array([-s, c])
@@ -583,65 +594,49 @@ class Plate(Scene):
         L = np.sqrt(dx * dx + dy * dy)
         seg_ok &= L < 0.09 * sc
         a = A[:-1]
-        v = 0.40 * _ss_arr(0.05, 0.35, a) * (1.0 - _ss_arr(1.8, 4.4, a)) / np.maximum(L / (0.012 * sc), 1.0) ** 0.5
+        v = 0.45 * _ss_arr(0.05, 0.3, a) * (1.0 - _ss_arr(0.9, 2.5, a)) / np.maximum(L / (0.012 * sc), 1.0) ** 0.5
         i = np.flatnonzero(seg_ok & (v > 0.01))
         if i.size:
             rs.lines(f.lum, x[:-1][i], y[:-1][i], x[1:][i], y[1:][i], v=v[i].astype(F32), mode="add")
 
     # -------------------------------------------------------------- banderole
-    def ribbon_y(self, xs, t):
-        xa, xb = self.rib_xa, self.rib_xb
-        u = (xs - xa) / (xb - xa)
-        hb = self.rib_hb
-        return (self.rib_y + hb * 0.30 * np.sin(TAU * (0.9 * u) + 0.6 * math.sin(TAU * t / LOOP * 2.0) + 0.4)
-                - hb * 0.35 * np.sin(math.pi * np.clip(u, 0, 1)))
-
     def draw_ribbon(self, f, t, p, fx, I):
-        w, h = f.w, f.h
-        xa, xb, hb = self.rib_xa, self.rib_xb, self.rib_hb
+        """Banderole: a straight panel aligned to the cell grid (crisp '_'
+        and '-' edges, the text on one row), its ends folding under into
+        swallow-tailed tails that flutter a little."""
+        w, h, sy = f.w, f.h, f.sy
+        xa, xb = self.rib_xa, self.rib_xb
+        r = self.rib_row
+        ytop = r * sy - 0.5                 # last pixel row of the cell above -> '_'
+        ybot = (r + 1) * sy + 2.5           # middle of the cell below -> '-'
+        yc = 0.5 * (ytop + ybot)
+        hb = ybot - ytop
         lum = f.lum
 
         def light(x):
-            return (0.30 + 0.70 * np.exp(-((x - fx) / (0.42 * w)) ** 2)) * (0.75 + 0.25 * I)
+            return (0.55 + 0.45 * np.exp(-((x - fx) / (0.45 * w)) ** 2)) * (0.8 + 0.2 * I)
 
-        # tails (behind the panel), swallow-tailed
         for side in (-1, 1):
             xe = xa if side < 0 else xb
-            out = xe + side * hb * 2.6
-            inn = xe - side * hb * 0.8
-            yt = float(self.ribbon_y(np.array([xe], F32), t)[0]) + hb * 0.55
-            xs = np.linspace(min(out, inn), max(out, inn), 48).astype(F32)
-            lv = float(light(np.array([xe]))[0])
-            notch = hb * 0.7
-            top = yt - hb * 0.5
-            btm = yt + hb * 0.5
-            poly = [(inn, top), (out, top), (out - side * notch, yt), (out, btm), (inn, btm)]
-            m = rs.poly_mask(h, w, poly)
-            lum[m] = 0.05 * lv
-            rs.polyline(lum, np.array(poly + [poly[0]], F32), v=0.45 * lv)
-            # fold: the panel's end turning under
-            fold = [(xe, yt - hb * 0.5 - hb * 0.05), (xe, btm), (xe - side * hb * 0.7, btm)]
-            m = rs.poly_mask(h, w, fold)
-            lum[m] = 0.02
-            rs.lines(lum, xe, yt - hb * 0.55, xe - side * hb * 0.7, btm, v=0.5 * lv)
-        # main panel
-        xs = np.arange(int(xa), int(xb) + 1, dtype=F32) + 0.5
-        yc = self.ribbon_y(xs, t)
-        lv = light(xs)
-        ys = np.arange(h, dtype=F32)[:, None] + 0.5
-        y0 = max(int(yc.min() - hb), 0)
-        y1 = min(int(yc.max() + hb) + 1, h)
-        band = np.abs(ys[y0:y1] - yc[None, :]) < hb * 0.5
-        sub = lum[y0:y1, int(xa):int(xa) + xs.size]
-        nw = sub.shape[1]
-        band = band[:, :nw]
-        fill = np.broadcast_to((0.045 * lv[:nw])[None, :], band.shape)
-        sub[band] = fill[band]
-        rs.lines(lum, xs[:-1], yc[:-1] - hb * 0.5, xs[1:], yc[1:] - hb * 0.5, v=0.85 * lv[:-1], mode="max")
-        rs.lines(lum, xs[:-1], yc[:-1] + hb * 0.5, xs[1:], yc[1:] + hb * 0.5, v=0.6 * lv[:-1], mode="max")
+            out = xe + side * hb * 2.4
+            inn = xe - side * hb * 0.6
+            flap = 0.9 * math.sin(TAU * 0.21 * t + 1.7 * side)
+            yt = yc + hb * 0.62
+            top, btm = yt - hb * 0.5, yt + hb * 0.5
+            lv = float(light(xe))
+            poly = [(inn, top), (out, top + flap), (out - side * hb * 0.75, yt + flap), (out, btm + flap), (inn, btm)]
+            lum[rs.poly_mask(h, w, poly)] = 0.10 * lv
+            rs.polyline(lum, np.array(poly, F32), v=1.0 * lv, closed=True)
+            fold = [(xe, ybot), (xe, btm), (xe - side * hb * 0.6, btm)]
+            lum[rs.poly_mask(h, w, fold)] = 0.015
+            rs.lines(lum, xe, ybot, xe - side * hb * 0.6, btm, v=0.7 * lv)
+        x0, x1 = int(xa), int(xb) + 1
+        lv = light(np.arange(x0, x1, dtype=F32) + 0.5).astype(F32)
+        lum[int(ytop) + 1:int(ybot), x0:x1] = 0.04 * lv[None, :]
+        lum[int(ytop), x0:x1] = 0.95 * lv
+        lum[int(ybot), x0:x1] = 0.8 * lv
         for xe in (xa, xb):
-            ye = float(self.ribbon_y(np.array([xe], F32), t)[0])
-            rs.lines(lum, xe, ye - hb * 0.5, xe, ye + hb * 0.5, v=0.6 * float(light(np.array([xe]))[0]))
+            rs.lines(lum, xe, ytop, xe, ybot, v=0.8 * float(light(xe)))
         self.crawl(f, t, p, fx, I)
 
     def crawl(self, f, t, p, fx, I):
@@ -658,16 +653,32 @@ class Plate(Scene):
         start = mid - _TITLE_LEN * 0.5 - L * prog          # column of CRAWL[0]
         cols = np.arange(c0, c1 + 1)
         xs = (cols + 0.5) * sx
-        rows = np.floor(self.ribbon_y(xs.astype(F32), t) / sy).astype(int)
+        r = self.rib_row
         w = f.w
-        for c, r, x in zip(cols, rows, xs):
+        for c, x in zip(cols, xs):
             k = int(math.floor(c - start)) % L
             ch = CRAWL[k]
             if ch == " ":
                 continue
             fade = min(1.0, (c - c0 + 1) / 4.0, (c1 - c + 1) / 4.0)
-            lv = 0.45 + 0.5 * math.exp(-((x - fx) / (0.45 * w)) ** 2)
+            lv = 0.62 + 0.38 * math.exp(-((x - fx) / (0.45 * w)) ** 2)
             f.text(int(c), int(r), ch, ink=float(min(1.0, lv * fade * (0.85 + 0.15 * I))))
+
+
+# stream function psi = sum a sin(kx x + ky y + w t + phase); v = (dpsi/dy, -dpsi/dx)
+_WAVES = np.array([(3.1, 2.3, 0.9, 0.0, 1.0), (-2.2, 3.7, -1.3, 1.7, 0.8), (4.3, -2.9, 1.7, 4.1, 0.55),
+                   (-5.9, -4.4, 2.3, 2.6, 0.35)], dtype=F32)
+
+
+def _curl(x, y, t):
+    """Divergence-free swirl field (analytic 'curl noise', ~|v| <= 3)."""
+    vx = np.zeros_like(x)
+    vy = np.zeros_like(x)
+    for kx, ky, om, ph, a in _WAVES:
+        c = np.cos(kx * x + ky * y + om * t + ph) * a
+        vx += c * ky
+        vy -= c * kx
+    return vx * F32(0.45), vy * F32(0.45)
 
 
 def _ss_arr(e0, e1, x):
