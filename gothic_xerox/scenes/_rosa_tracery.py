@@ -110,7 +110,7 @@ def build(u, v, R, cw, ch):
         pid = np.where(inner, 0, pid)
 
     # -------------------------------------------------------------- petals
-    xs, ys, ra, cy, apex = arch()
+    xs, _ys, ra, cy, apex = arch()
     al = TAU / N_PET
     phiP, kP = fold(a, N_PET)
     XP = rho * np.cos(phiP)

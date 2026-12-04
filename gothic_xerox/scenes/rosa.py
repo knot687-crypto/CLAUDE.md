@@ -2,55 +2,60 @@
 
 Storyboard (36 s, loops seamlessly)
 -----------------------------------
- 0-2 s    Night.  The rose is a black wheel of stone; only the last embers of
-          the previous cycle smoulder in the oculus, and the roll mouldings
-          of the frame are barely there.
- 2-13     IGNITIO.  Light catches pane by pane along an Archimedean spiral --
-          oculus, the sexfoil, the twelve lancet petals band by band, their
-          pointed heads, the spandrel roundels, the ring of 24 roundels --
-          each pane striking like a candle wick: a white flash and a spark,
-          then it settles to its own glass tone.  Every new flame sends a
-          pulse down the god rays.  The spiral accelerates as it widens.
- 13-18    FLAGRATIO.  The whole rose blazes: the glass overexposes to white,
-          a star bursts in the oculus, the rays fan out at full strength
-          through the dusty nave.
- 18-24    The light breathes; cloud shadows drift across the glass, so the
-          panes brighten and dim in slow travelling patches.  Dust motes
-          glitter where they cross the beams.
- 24-33    EXTINCTIO.  The panes go out from the rim inwards, reversing the
-          spiral; each falls to a flickering ember and then to black.
+ 0-2 s    NOX.  The rose is a wheel of black stone; the glass holds only a
+          little starlight (a dotted ghost of the tracery) and the oculus
+          smoulders with the last ember of the previous cycle.
+ 2-12.5   IGNITIO.  Light catches pane by pane along an Archimedean spiral
+          (3 turns, accelerating): the oculus, the twelve lancet petals and
+          their pointed heads, the twelve cusped circles between the heads,
+          the ring of 36 beads.  Each pane strikes like a candle wick -- a
+          white flash with a small 4-point spark -- then settles to its own
+          glass tone (petals alternate light / dark glass).  Engraved callouts
+          (LANCEOLAE, ROTULAE, MARGARITAE) are lettered as their zone lights.
+ 12.5-18  FLAGRATIO.  The whole rose blazes: the glass overexposes to white,
+          a star bursts in the oculus, shafts of light fan out sideways and
+          down through the dusty nave.
+ 18-24    The light breathes; cloud shadows drift across the glass so panes
+          brighten and dim in slow travelling patches; dust motes glitter
+          where they cross the beams.
+ 24-33    EXTINCTIO.  The panes go out from the rim inwards (the spiral
+          reversed), each falling to a flickering ember, then to starlight.
  33-36    The oculus smoulders last -- and is the first to strike again.
- Scan bar: as the copier lamp passes, every pane it crosses flares white,
- the lead junctions under it throw sparkles (refraction glints), the rays
- surge, and the panes it has passed keep a fading afterglow -- even in the
- dark phase the lamp briefly lights the rose.
+ Scan bar: every pane the copier lamp crosses flares white, the lead
+ junctions under it throw sparks (twinkling star glints), the panes it has
+ passed keep a short afterglow -- in the dark phase the lamp lights a
+ travelling band of the rose.
 
 Technique
 ---------
 Tracery (``_rosa_tracery``): a polar distance-function model -- rings,
-radial mullions, equilateral-ish pointed arch heads, cusped sexfoil, saddle
-bars, roundels -- folded by each member's own symmetry and unioned into one
-stone SDF.  Stroke widths are *cell-hinted*: never thinner than one terminal
-cell measured along the stroke's normal, so every lead line survives the
-2x4 sub-cell raster as a clean dark separation.  Panes are labelled
-analytically (ring/sector/band/quadrant), giving ~100-200 panes with exact
-centroids, extents and zones.
+tapering radial mullions, pointed arch heads (offset arcs), a cusped
+sexfoil, saddle bars, quatrefoil-cusped circles, a ring of beads -- folded by
+each member's own symmetry and unioned into one stone SDF, anti-aliased.
+Stroke widths are *cell-hinted*: never thinner than one terminal cell
+measured along the stroke's normal, so every lead line survives the 2x4
+sub-cell raster as a clean dark separation.  Detail is level-of-detail
+gated by the window radius (leaded oculus, saddle bars, central leads and
+quatrefoil cusps appear only when they can be resolved).  Panes are
+labelled analytically (ring / sector / band), ~70-140 panes with exact
+centroids, extents and zones; stone stays black, so pane outlines come out
+as shape glyphs and pane bodies as hatching.  The plate's hatch ramp drops
+the letters (`` .,:;=+*#%&@``) so mid-tone glass reads as leading, not text.
 
-Light is computed **per pane** (a few hundred floats per frame): ignition and
-extinction times from the spiral order, flash + ember curves, a periodic
-cloud field sampled at the pane centroids (noise sampled on a circle in time,
-so t and t+36 s agree), a global blaze/breath gain, scan-bar flare.  One
-gather paints the panes; a static per-pixel texture (edge falloff +
-anisotropic value-noise streaks, a different grain direction per pane) makes
-the glass.  Stone stays black, so the glyph mapper draws pane outlines with
-shape glyphs and pane bodies with the hatch ramp.
+Light is computed **per pane** (a few hundred floats per frame): ignition /
+extinction times from the spiral order, flash and ember curves, a periodic
+cloud field sampled at the pane centroids (noise sampled on a circle in
+time, so t and t+36 s agree exactly), a global blaze / breath gain and the
+scan-bar flare.  One gather paints the panes over a static per-pixel glass
+texture (anisotropic value-noise streaks, a different grain per pane).
 
-God rays: the pane emission is gathered at half resolution and radially
-blurred towards a vanishing point just above the oculus (14 precomputed
-gather indices, the classic screen-space light-scattering march), then
-modulated by a dust field -- angular value noise on a circle plus outward
-travelling puffs -- and laid mostly over the dark wall.  Dust motes are
-deterministic periodic orbits whose brightness is the ray field under them
+God rays: pane emission (excluding the lamp flare) is gathered at half
+resolution and radially blurred towards a point just above the oculus
+(14 precomputed gather indices -- screen-space light scattering), then
+masked by a 1D angular beam profile (eleven drifting Gaussian shafts,
+mostly sideways and down, plus fine striations) and outward-travelling dust
+puffs, soft-saturated, and laid over the dark wall beyond the frame.  Dust
+motes ride periodic orbits; their brightness is the ray field under them
 times a sharp twinkle.  Sparks are small 4-point star stamps.
 """
 from __future__ import annotations
@@ -153,12 +158,12 @@ class Plate(Scene):
         sel = zone == tr.Z_LOBE
         tone[sel] = 0.6 + 0.06 * hs[sel]
         sel = (zone == tr.Z_BODY) | (zone == tr.Z_HEAD)
-        tone[sel] = np.where(kk[sel] % 2 == 0, 0.66, 0.56) + 0.06 * (hk[sel] - 0.5) \
+        tone[sel] = np.where(kk[sel] % 2 == 0, 0.68, 0.46) + 0.06 * (hk[sel] - 0.5) \
             + 0.05 * (zone[sel] == tr.Z_HEAD) - 0.05 * (sub[sel] % 5 == 0) * (G["nbars"] > 0) \
             + 0.04 * (hs[sel] - 0.5) * (G["nbars"] > 0)
         tone[zone == tr.Z_SPAN] = 0.74
         sel = zone == tr.Z_RND
-        tone[sel] = np.where(kk[sel] % 3 == 0, 0.72, 0.6) + 0.04 * (hs[sel] - 0.5)
+        tone[sel] = np.where(kk[sel] % 3 == 0, 0.74, 0.5) + 0.04 * (hs[sel] - 0.5)
         # ---- spiral ignition order
         cu, cv = G["cu"], G["cv"]
         rp = np.hypot(cu, cv)
@@ -261,7 +266,7 @@ class Plate(Scene):
         for zid, ang_, rad, side, text in (
                 (tr.Z_HEAD, -6 * e_, 0.66, -1, "LANCEOLAE"),
                 (tr.Z_SPAN, 5 * e_, G["r_sc"], 1, "ROTULAE"),
-                (tr.Z_RND, 7 * e_ + TAU / 72, G["r_c"], 1, "MARGARITAE")):
+                (tr.Z_RND, 7 * e_, G["r_c"], 1, "MARGARITAE")):
             specs.append((zid, rad * math.sin(ang_), rad * math.cos(ang_), side, text))
         labels = []
         for zid, au, av, side, text in specs:
