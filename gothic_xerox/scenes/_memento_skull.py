@@ -176,6 +176,20 @@ class Arch:
         self.n = n
         self.s_end = float(ends[-1])
 
+    def slot(self, x, y, z):
+        """(|across| / half width, 0 at the gum .. 1 at the edge) of each
+        point within its tooth -- for interproximal / incisal darkening."""
+        ax = np.abs(x)
+        phi = np.arctan2(ax / self.a, (z - self.zc) / self.b)
+        s = np.interp(phi, self.phi_tab, self.s_tab).astype(F32)
+        k = np.minimum(np.searchsorted(self.bounds, s), self.n - 1)
+        du = (ax - self.cx[k]) * self.tx[k] + (z - self.cz[k]) * self.tz[k]
+        if self.upper:
+            s01 = np.clip((self.y_gum - y) / self.height[k], 0.0, 1.0)
+        else:
+            s01 = np.clip((y - self.y_gum) / self.height[k], 0.0, 1.0)
+        return np.abs(du) / self.half_w[k], s01
+
     def sdf(self, x, y, z):
         ax = np.abs(x)
         phi = np.arctan2(ax / self.a, (z - self.zc) / self.b)
@@ -436,10 +450,10 @@ def _foramina(p, spots):
     return dark
 
 
-def _bake(fn, pts, nrm, teeth_fn, kind):
+def _bake(fn, pts, nrm, arch, kind):
     ao = _ao(fn, pts, nrm)
     x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
-    tooth = np.abs(teeth_fn(x, y, z)) < 0.012
+    tooth = np.abs(arch.sdf(x, y, z)) < 0.012
     mott = nz.fbm3(x * 5.0, y * 5.0, z * 5.0, octaves=3, seed=5)
     stain = np.clip(nz.fbm3(x * 2.2 + 7, y * 2.2, z * 2.2, octaves=2, seed=9) * 1.6, 0.0, 1.0)
     albedo = 0.84 + 0.10 * mott - 0.16 * stain
@@ -451,8 +465,8 @@ def _bake(fn, pts, nrm, teeth_fn, kind):
         cav = np.where(orb, 1.0 - 0.92 * depth_o ** 0.8, cav)
         nas = (np.abs(_nasal(x, y, z)) < 0.025) | ((np.abs(x) < 0.13) & (y < 0.06) & (y > -0.24) & (z < 0.86)
                                                     & (z > 0.45))
-        depth_n = np.clip((0.93 - z) / 0.22, 0.0, 1.0)
-        cav = np.where(nas, np.minimum(cav, 1.0 - 0.90 * depth_n ** 0.7), cav)
+        depth_n = np.clip((0.95 - z) / 0.13, 0.0, 1.0)
+        cav = np.where(nas, np.minimum(cav, 1.0 - 0.95 * depth_n ** 0.8), cav)
         canal = (np.abs(x) > 0.5) & (np.abs(y + 0.012) < 0.045) & (np.abs(z + 0.015) < 0.045)
         cav = np.where(canal, cav * 0.25, cav)
         albedo = albedo * (1.0 - 0.62 * _suture_dark(pts))
@@ -460,7 +474,12 @@ def _bake(fn, pts, nrm, teeth_fn, kind):
                                                           ((0.18, 0.36, 0.875), 0.016)]))
     else:
         albedo = albedo * (1.0 - 0.75 * _foramina(pts, [((0.225, -0.715, 0.765), 0.02)]))
-    albedo = np.where(tooth, 0.97 + 0.03 * mott, albedo)
+    # enamel; dark interproximal gaps and biting edges so the row reads as strokes
+    across, s01 = arch.slot(x, y, z)
+    gap = np.clip((across - 0.55) / 0.35, 0.0, 1.0)
+    edge = np.clip((s01 - 0.82) / 0.18, 0.0, 1.0)
+    enamel = (0.97 + 0.03 * mott) * (1.0 - 0.88 * gap * gap * (3 - 2 * gap)) * (1.0 - 0.55 * edge)
+    albedo = np.where(tooth, enamel, albedo)
     return dict(p=pts.astype(F32), n=nrm.astype(F32), ao=ao, cav=cav.astype(F32),
                 albedo=np.clip(albedo, 0.25, 1.0).astype(F32), tooth=tooth)
 
@@ -470,8 +489,8 @@ def build(spacing=0.016, seed=3):
     rng = np.random.default_rng(seed)
     out = {}
     for name, fn, lo, hi, teeth in (
-        ("cranium", cranium, (-0.82, -0.60, -1.06), (0.82, 1.32, 1.10), UPPER.sdf),
-        ("mandible", mandible, (-0.66, -1.00, -0.12), (0.66, 0.06, 1.02), LOWER.sdf),
+        ("cranium", cranium, (-0.82, -0.60, -1.06), (0.82, 1.32, 1.10), UPPER),
+        ("mandible", mandible, (-0.66, -1.00, -0.12), (0.66, 0.06, 1.02), LOWER),
     ):
         pts, nrm = _sample_surface(fn, lo, hi, spacing, rng)
         # random order so any prefix is an even subsample

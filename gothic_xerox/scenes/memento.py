@@ -8,17 +8,17 @@ faint cool rim keeps the far side from vanishing entirely.  Below, a
 banderole bears the vanitas inscription.
 
 Storyboard (36 s loop; choreography is periodic, flicker/smoke run on)
-     0 -  5 s  The skull, three-quarter view, faces the candle: the face is
-               fully lit, MEMENTO MORI rests centred on the banderole.
-     5 - 13 s  It turns slowly past frontal to the other three-quarter view;
-               the light slides off the face, which falls into shadow, and
-               the inscription QVOD TV ES EGO FVI + QVOD EGO SVM TV ERIS
-               begins to crawl along the ribbon.
-    13 - 18 s  It speaks: the jaw opens and closes in irregular syllables
+     0 -  5 s  The skull, turned a little towards the candle, face fully
+               lit; MEMENTO MORI rests centred on the banderole.
+     5 -  9 s  It turns slowly past frontal; the inscription QVOD TV ES EGO
+               FVI + QVOD EGO SVM TV ERIS begins to crawl along the ribbon.
+     9 - 13 s  It speaks: the jaw opens and closes in irregular syllables
                (hinged at the TMJ, the condyle gliding forward as it opens).
-    19 - 23 s  It laughs: head thrown back, the jaw chatters; a draught
-               makes the flame gutter and every shadow dances.
-    23 - 30 s  A slow nod; it turns back towards the light.
+    13 - 19 s  Contre-jour: it turns its face away from the light, into the
+               dark; only the side of the vault and the rim light hold it.
+    19 - 25 s  It turns back and laughs: head thrown back, the jaw chatters;
+               a draught makes the flame gutter and every shadow dances.
+    25 - 30 s  A slow nod towards the candle.
     30 - 34 s  A long, wide yawn that snaps shut; the loop closes.
     always     the candle flickers (intensity + position jitter, the flame
                leans and stretches with it), a smoke filament rises and
@@ -43,7 +43,13 @@ Technique
     * Candle light: point light with distance falloff; cast shadows from a
       shadow map rendered *from the flame* (light-space perspective splat of
       the light-facing points with zsplat_fast, depth compare with bias);
-      key quantised into engraving bands; cool fresnel rim; enamel glint.
+      key quantised into engraving bands; cool fresnel rim, faint fill and
+      a warm bounce from below; enamel glint.
+    * Legibility passes in screen space: cavities (low baked cavity value)
+      are filled solid black and ringed with bright bone rims; the
+      silhouette gets a continuous bright keyline and a 1 px black moat;
+      teeth carry baked interproximal / incisal darkening, so the row reads
+      as separate strokes.
     * zsplat_fast + fill_holes; occlusion contours (depth_edges) inked
       bright on the near side in proportion to the light there, dark on the
       far side.
@@ -76,16 +82,17 @@ SPACING = 0.016
 # choreography: (time s, yaw deg, pitch deg, roll deg) -- periodic Catmull-Rom
 # yaw < 0 turns the face towards the candle (screen left); pitch > 0 nods down
 KEYS = [
-    (0.0, -21.0, 5.0, -3.0),
-    (4.5, -24.0, 8.0, -4.0),
-    (9.0, 4.0, 1.0, 1.0),
-    (12.5, 33.0, 3.0, 4.0),
-    (16.5, 36.0, -2.0, 5.0),
-    (19.5, 14.0, -6.0, 2.0),
-    (21.5, 6.0, -11.0, -1.0),
-    (24.0, -6.0, 9.0, -2.0),
-    (28.0, -18.0, 3.0, -4.0),
-    (32.5, -26.0, 7.0, -3.0),
+    (0.0, -13.0, 6.0, -3.0),
+    (4.5, -16.0, 8.0, -4.0),
+    (8.0, 5.0, 2.0, 2.0),
+    (12.5, 9.0, 4.0, 3.0),
+    (16.0, 53.0, 2.0, 5.0),       # contre-jour: the face turned away into the dark
+    (18.5, 51.0, -1.0, 4.0),
+    (21.0, 2.0, -7.0, 0.0),
+    (23.0, -4.0, -11.0, -2.0),    # laughing, head thrown back
+    (26.0, -20.0, 9.0, -3.0),     # a nod towards the candle
+    (30.5, -12.0, 4.0, -2.0),
+    (33.5, -8.0, -3.0, -3.0),
 ]
 
 # banderole inscription (letter-spaced, ASCII only)
@@ -164,10 +171,11 @@ class Plate(Scene):
     XEROX = {"grain": 0.04, "vignette": 0.34, "dust": 36, "specks": 0.003}
 
     D = 9.0                                   # camera distance (dm)
-    FLAME = np.array([-1.50, 0.08, 1.20])     # flame centre, camera space (dm)
+    FLAME = np.array([-1.45, 0.05, 2.00])     # flame centre, camera space (dm)
     PIVOT = np.array([0.0, -0.25, -0.05])     # nod / turn pivot (atlas), skull space
     CENTRE = np.array([0.0, 0.17, 0.02])      # skull space point placed at the origin
     RIM = np.array([0.62, 0.55, -0.56])       # cool rim light direction
+    BOUNCE = np.array([-0.25, -1.0, 0.45])    # warm bounce from the table / banderole
 
     _MODEL = None
 
@@ -184,7 +192,7 @@ class Plate(Scene):
         s = min(h * 0.32, w / 4.3)
         self.s = s
         self.fpx = s * self.D
-        self.cx = w * 0.5 + 0.30 * s
+        self.cx = w * 0.5 + 0.40 * s
         self.cy = h * 0.395
         # point budget: ~1.2 px between neighbouring points on screen
         e = s * SPACING
@@ -209,6 +217,7 @@ class Plate(Scene):
         self.SM = 112
         self.sstride = max(1, int(round(frac / 0.28)))
         self.rim_dir = (self.RIM / np.linalg.norm(self.RIM)).astype(F32)
+        self.bounce_dir = (self.BOUNCE / np.linalg.norm(self.BOUNCE)).astype(F32)
         # candle drips (static), pixel units relative to the stick width
         rng = np.random.default_rng(self.seed + 61)
         self.drips = [(side, float(rng.uniform(0.15, 2.8)), float(rng.uniform(0.35, 1.3)),
@@ -235,13 +244,13 @@ class Plate(Scene):
         pitch += 1.3 * math.sin(TAU * p / LOOP * 3.0)
         # jaw: speech syllables, laughing chatter, a slow yawn that snaps shut
         jaw = 0.0
-        e = _env(p, 13.4, 18.0, 0.4, 0.5)
+        e = _env(p, 8.8, 13.4, 0.4, 0.5)
         if e > 0:
-            syl = 0.5 - 0.5 * math.cos(TAU * 2.1 * (p - 13.4))
+            syl = 0.5 - 0.5 * math.cos(TAU * 2.1 * (p - 8.8))
             jaw += e * syl * (0.10 + 0.16 * (_n1(p * 1.7, 5) + 0.5))
-        e = _env(p, 19.4, 23.4, 0.5, 0.6)
+        e = _env(p, 20.6, 24.6, 0.5, 0.6)
         if e > 0:
-            jaw += e * (0.13 + 0.10 * abs(math.sin(TAU * 4.6 * (p - 19.4))))
+            jaw += e * (0.13 + 0.10 * abs(math.sin(TAU * 4.6 * (p - 20.6))))
         e = _env(p, 29.6, 33.6, 2.6, 0.18)
         if e > 0:
             jaw += 0.36 * e
@@ -249,7 +258,7 @@ class Plate(Scene):
 
     def flame(self, t, p):
         """Flicker: intensity, light jitter (dm), flame lean and stretch."""
-        g = _env(p, 19.0, 24.5, 0.6, 1.5)          # the draught during the laugh
+        g = _env(p, 20.2, 25.6, 0.6, 1.5)          # the draught during the laugh
         a = _n1(t * 3.7, 11) + 0.35 * _n1(t * 8.3, 12)
         b = _n1(t * 1.3, 13)
         I = 1.0 + 0.16 * a + 0.10 * b - g * (0.22 + 0.25 * (_n1(t * 9.0, 14) + 0.5))
@@ -380,15 +389,16 @@ class Plate(Scene):
             sh = np.clip(1.0 - (zq - dm - 0.05) / 0.05, 0.0, 1.0)
             lit[li] *= sh
         band = 0.45 * lit + 0.55 * (np.floor(lit * 4.0 + 0.35) * 0.25)
-        atten = I * 1.75 / (0.40 + 0.60 * dv)
+        atten = I * 2.0 / (0.40 + 0.60 * dv)
         key = band * atten
         alb = self.alb[idx]
         ao = self.ao[idx]
         cav = self.cav[idx]
-        fill = 0.07 * I * np.clip(0.5 + 0.5 * nl, 0.0, 1.0) * ao
-        val = alb * cav * (0.02 + fill + key * (0.4 + 0.6 * ao))
+        fill = 0.09 * I * np.clip(0.55 + 0.45 * nl, 0.1, 1.0) * (0.5 + 0.5 * ao)
+        bounce = 0.10 * I * np.clip(Nv @ self.bounce_dir, 0.0, 1.0) * ao
+        val = alb * cav * (0.02 + fill + bounce + key * (0.4 + 0.6 * ao))
         fres = 1.0 - np.clip(np.einsum("ij,ij->i", Nv, Vn), 0.0, 1.0)
-        rim = fres ** 2 * np.clip(Nv @ self.rim_dir + 0.15, 0.0, 1.0) * 0.55 * cav
+        rim = fres * fres * (0.25 + 0.75 * np.clip(Nv @ self.rim_dir + 0.25, 0.0, 1.0)) * 0.75 * cav
         val += rim
         tooth = self.tooth[idx]
         if np.any(tooth):
@@ -413,12 +423,30 @@ class Plate(Scene):
         own, dep = rs.zsplat_fast([(x - x0, y - y0, z, self.size)], cw, ch)
         own, dep = rs.fill_holes(own, dep, 0.15)
         cov = own >= 0
+        # close the rare 2x2 gaps of the random sampling (fill_holes needs 3
+        # covered neighbours) -- else the keyline would ring them
+        gaps = ~_dil(~_dil(cov)) & ~cov
+        if gaps.any():
+            own[gaps] = _dil(own)[gaps]
+            dep[gaps] = -_dil(-dep)[gaps]
+            cov = own >= 0
         o = np.where(cov, own, 0)
         img = val[o]
         near, far = rs.depth_edges(dep, 0.10)
         en = edge[o]
         img = np.where(near, np.maximum(img, en * 0.85), img)
         img[far] *= 0.12
+        # orbits, nasal aperture, ear canals: solid black with bright bone rims
+        lk = np.minimum(key[o] * 1.5, 1.0)
+        hole = cov & (cav[o] < 0.45)
+        hole = _dil(~_dil(~hole)) & cov     # opening: no specks
+        ring = _dil(hole) & cov & ~hole
+        img[hole] *= 0.03
+        img[ring] = np.maximum(img[ring], 0.50 + 0.40 * lk[ring])
+        # silhouette keyline: a continuous bright contour, a dark moat outside
+        sil = cov & _dil(~cov)
+        img[sil] = np.maximum(img[sil], 0.40 + 0.35 * lk[sil])
+        moat = _dil(cov) & ~cov
         # scan bar: bleach the bone under (and just behind) the lamp
         bar = f.bar
         if bar is not None and bar.active and bar.strength > 0:
@@ -432,6 +460,7 @@ class Plate(Scene):
         img[~cov] = 0.0
         sub = f.lum[y0:y1, x0:x1]
         sub[cov] = img[cov]
+        sub[moat] = 0.0
         self.depth_box = (x0, y0, dep)
         self.pose_R, self.pose_T = R, T
         self.pinpoints(f, t, I)
@@ -474,7 +503,7 @@ class Plate(Scene):
 
     def draw_candle(self, f, fx, fy, sc, I):
         w, h = f.w, f.h
-        Wc = 0.25 * sc
+        Wc = 0.21 * sc
         top = fy + 0.17 * sc
         bot = min(self.rib_y + self.rib_hb, h - 1.0)
         x0 = max(int(fx - Wc * 1.2), 0)
@@ -518,8 +547,8 @@ class Plate(Scene):
 
     def draw_flame(self, f, fx, fy, sc, I, lean, stretch):
         w, h = f.w, f.h
-        H = 0.42 * sc * stretch
-        Wf = 0.095 * sc
+        H = 0.38 * sc * stretch
+        Wf = 0.085 * sc
         base = fy + 0.11 * sc
         x0 = max(int(fx - Wf * 2.5 - abs(lean) * H * 0.3), 0)
         x1 = min(int(fx + Wf * 2.5 + abs(lean) * H * 0.3) + 1, w)
@@ -679,6 +708,17 @@ def _curl(x, y, t):
         vx += c * ky
         vy -= c * kx
     return vx * F32(0.45), vy * F32(0.45)
+
+
+def _dil(a):
+    """3x3 max filter (separable, in place on two copies; bool or numeric)."""
+    o = a.copy()
+    np.maximum(o[1:], a[:-1], out=o[1:])
+    np.maximum(o[:-1], a[1:], out=o[:-1])
+    q = o.copy()
+    np.maximum(q[:, 1:], o[:, :-1], out=q[:, 1:])
+    np.maximum(q[:, :-1], o[:, 1:], out=q[:, :-1])
+    return q
 
 
 def _ss_arr(e0, e1, x):
