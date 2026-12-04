@@ -332,3 +332,113 @@ def grid(h, w):
     """Pixel-centre coordinate grids (ys, xs) of shape (h, w)."""
     ys, xs = np.mgrid[0:h, 0:w].astype(F32)
     return ys + 0.5, xs + 0.5
+
+# ----------------------------------------------------------------------------
+# Fast depth-tested splatting (promoted from plate II; see zsplat_fast)
+
+_MAXKEY = np.iinfo(np.int64).max
+_IDBITS = 21
+_IDMASK = (1 << _IDBITS) - 1
+
+
+def _stamp_offsets(size):
+    o = np.arange(size) - (size - 1) // 2
+    oy, ox = np.meshgrid(o, o, indexing="ij")
+    return ox.reshape(-1), oy.reshape(-1)
+
+
+def zsplat_fast(layers, w, h):
+    """Depth-tested point splat of several ``(x, y, z, size)`` layers.
+
+    One ``np.minimum.at`` over packed (depth << 21 | point id) int64 keys does
+    the depth test *and* the owner lookup (~8x faster than raster.zsplat);
+    each layer stamps its points as ``size`` x ``size`` blocks.  Point ids
+    run through the layers in order.  Returns ``(owner, depth)`` images
+    (owner -1 / depth inf where empty)."""
+    own = np.full(h * w, -1, dtype=np.int64)
+    dep = np.full(h * w, np.inf, dtype=F32)
+    idx_l, key_l = [], []
+    base = 0
+    for x, y, z, size in layers:
+        n = x.size
+        if n:
+            ox, oy = _stamp_offsets(size)
+            xs = (np.floor(x).astype(np.int64)[:, None] + ox[None, :]).reshape(-1)
+            ys = (np.floor(y).astype(np.int64)[:, None] + oy[None, :]).reshape(-1)
+            zq = (np.clip(z, 0.0, 250.0) * F32(1 << 24)).astype(np.int64)
+            key = np.repeat((zq << _IDBITS) | np.arange(base, base + n, dtype=np.int64), size * size)
+            ok = (xs >= 0) & (xs < w) & (ys >= 0) & (ys < h)
+            idx_l.append((ys * w + xs)[ok])
+            key_l.append(key[ok])
+        base += n
+    if not idx_l:
+        return own.reshape(h, w), dep.reshape(h, w)
+    zb = np.full(h * w, _MAXKEY, dtype=np.int64)
+    np.minimum.at(zb, np.concatenate(idx_l), np.concatenate(key_l))
+    cov = zb != _MAXKEY
+    kk = zb[cov]
+    own[cov] = kk & _IDMASK
+    dep[cov] = (kk >> _IDBITS).astype(F32) * F32(1.0 / (1 << 24))
+    return own.reshape(h, w), dep.reshape(h, w)
+
+
+def _shifted_fill(a, dx, dy, fill):
+    """a[y - dy, x - dx] with ``fill`` outside (views + one copy)."""
+    out = np.full_like(a, fill)
+    h, w = a.shape
+    out[max(dy, 0):h + min(dy, 0), max(dx, 0):w + min(dx, 0)] = \
+        a[max(-dy, 0):h + min(-dy, 0), max(-dx, 0):w + min(-dx, 0)]
+    return out
+
+
+def fill_holes(own, dep, thr=0.7):
+    """Close pinholes of a splatted layer in place: a pixel that is empty, or
+    that shows a surface ``thr`` deeper than >= 3 of its 4 neighbours (a far
+    surface seen through a gap in the near one), takes the nearest
+    neighbour's point."""
+    best_d = np.full(dep.shape, np.inf, F32)
+    best_o = np.full(own.shape, -1, np.int64)
+    cnt = np.zeros(own.shape, np.int8)
+    lim = np.where(np.isfinite(dep), dep - thr, F32(1e30))
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        d = _shifted_fill(dep, dx, dy, np.inf)
+        cnt += d < lim
+        b = d < best_d
+        best_d[b] = d[b]
+        best_o[b] = _shifted_fill(own, dx, dy, -1)[b]
+    hole = cnt >= 3
+    own[hole] = best_o[hole]
+    dep[hole] = best_d[hole]
+    return own, dep
+
+
+def depth_edges(dep, thr):
+    """Occlusion contours inside the silhouette: ``(near, far)`` masks of the
+    pixels on the near / far side of every depth jump larger than ``thr``.
+    The near side is inked bright (an engraver's contour in negative), the
+    far side dark (the gap that separates overlapping fingers)."""
+    fin = np.isfinite(dep)
+    d = np.where(fin, dep, F32(0))
+    near = np.zeros(dep.shape, bool)
+    far = np.zeros(dep.shape, bool)
+    for a, b, fa, fb, sa, sb in (
+            (d[:, :-1], d[:, 1:], fin[:, :-1], fin[:, 1:], np.s_[:, :-1], np.s_[:, 1:]),
+            (d[:-1], d[1:], fin[:-1], fin[1:], np.s_[:-1], np.s_[1:])):
+        j = fa & fb & (np.abs(a - b) > thr)
+        ab = j & (a > b)
+        ba = j & (b > a)
+        far[sa] |= ab
+        near[sb] |= ab
+        far[sb] |= ba
+        near[sa] |= ba
+    return near, far
+
+
+def accumulate(img, x, y, wt):
+    """Additive nearest-pixel splat (bincount) of constant weight ``wt``."""
+    h, w = img.shape
+    xi = x.astype(np.int64)
+    yi = y.astype(np.int64)
+    ok = (x >= 0) & (xi < w) & (y >= 0) & (yi < h)
+    img += np.bincount((yi * w + xi)[ok], minlength=h * w).reshape(h, w).astype(F32) * F32(wt)
+    return img

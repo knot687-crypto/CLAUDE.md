@@ -141,8 +141,12 @@ def main():
 def bench(run, n):
     pres = Presenter(color="true")
     run.advance_to(1.0)
+    a = time.perf_counter()
+    f = run.r.frame_for(run.scene, run.cols, run.rows)
+    run.scene.ensure_setup(f)  # one-time setup is reported separately, not averaged in
+    setup_ms = (time.perf_counter() - a) * 1000
     tr = tc = te = 0.0
-    f = None
+    worst = 0.0
     for i in range(n):
         run.t += DT
         run.r.copier.update(run.t + 100.0, DT)
@@ -159,9 +163,12 @@ def bench(run, n):
         tr += b - a
         tc += c - b
         te += d - c
+        worst = max(worst, (d - a) * 1000)
     tot = (tr + tc + te) / n * 1000
-    print("%-11s %dx%d  scene %.1f ms  pipeline %.1f ms  encode %.1f ms  total %.1f ms (%.0f fps)  [%d bytes/frame]"
-          % (run.name, run.cols, run.rows, tr / n * 1000, tc / n * 1000, te / n * 1000, tot, 1000 / tot, len(s)))
+    print("%-11s %dx%d  scene %.1f ms  pipeline %.1f ms  encode %.1f ms  total %.1f ms (%.0f fps)  worst %.1f ms"
+          "  setup %.0f ms  [%d bytes/frame]"
+          % (run.name, run.cols, run.rows, tr / n * 1000, tc / n * 1000, te / n * 1000, tot, 1000 / tot, worst,
+             setup_ms, len(s)))
 
 
 def gif(run, args):
