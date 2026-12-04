@@ -48,7 +48,7 @@ RF = 1.25                                   # formeret (wall rib) radius
 # aisle windows
 AW_S, AW_0, AW_SP = 0.15, 0.80, 2.00
 # sunlight: direction the light travels (x, y, zeta)
-_LD = np.array([-0.36, -0.92, 0.10])
+_LD = np.array([-0.40, -0.78, -0.48])
 _LD = _LD / np.linalg.norm(_LD)
 LX, LY, LZ = (float(v) for v in _LD)
 
@@ -106,12 +106,14 @@ class Plate(Scene):
     SX, SY = 2, 4
     XEROX = {"vignette": 0.36, "grain": 0.045, "contrast": 1.2}
 
-    CY = 1.85          # eye height
-    PITCH = 0.0        # camera pitch (rad)
-    FOCAL = 0.50       # focal length / buffer height
-    VPY = 0.56         # principal point (fraction of height from the top)
+    CY = 1.25          # eye height
+    OX = 0.28         # camera offset from the axis (toward the north arcade)
+    PITCH = 0.04       # camera pitch (rad)
+    FOCAL = 0.66       # focal length / buffer height
+    VPY = 0.60         # principal point (fraction of height from the top)
     BAYS = 9           # bays travelled per loop
-    FOG = 9.0
+    SHAFTS = False     # vaulting shafts as solid boxes (else engraved on the wall)
+    FOG = 6.5
 
     # ------------------------------------------------------------------ setup
     def setup(self, f):
@@ -130,7 +132,9 @@ class Plate(Scene):
         MX = dX / dZ
         MY = dY / dZ
         CY = self.CY
+        OX = self.OX
         AMX = np.maximum(np.abs(MX), 1e-6)
+        SG = np.where(MX >= 0, 1.0, -1.0)
 
         def crop(q):
             return np.ascontiguousarray(q[:-1, :-1]).reshape(-1).astype(F32)
@@ -143,6 +147,7 @@ class Plate(Scene):
         # x-planes (|x| = X0): s = X0/|mx|, y = CY + X0*my/|mx|
         g["fwz_x"] = _fwidth(1.0 / AMX).reshape(-1)
         g["fwy_x"] = _fwidth(MY / AMX).reshape(-1)
+        g["xoff"] = (-g["sg"] * OX).astype(F32)     # plane X0 lies X0 + xoff ahead of the eye
         # z-planes at forward distance s: x = s*mx, y = CY + s*my
         g["fw_mx"] = _fwidth(MX).reshape(-1)
         g["fw_my"] = _fwidth(MY).reshape(-1)
@@ -150,20 +155,20 @@ class Plate(Scene):
         down = MY < -1e-6
         SF = np.where(down, CY / np.where(down, -MY, 1.0), INF)
         g["s_fl"] = crop(SF)
-        g["x_fl"] = crop(np.where(down, SF * MX, 0.0))
+        g["x_fl"] = crop(np.where(down, OX + SF * MX, 0.0))
         g["fwx_fl"] = _fwidth(np.where(down, SF * MX, 0.0)).reshape(-1)
         g["fwz_fl"] = _fwidth(np.where(down, SF, 0.0)).reshape(-1)
         # vault: exit of the pointed barrel (two circles)
         a = MX * MX + MY * MY
         sv = np.full_like(MX, INF)
         for cxv in (CV, -CV):
-            b = -cxv * MX + (CY - YS) * MY
-            c = cxv * cxv + (CY - YS) ** 2 - RV * RV
+            b = -(cxv - OX) * MX + (CY - YS) * MY
+            c = (cxv - OX) ** 2 + (CY - YS) ** 2 - RV * RV
             disc = np.maximum(b * b - a * c, 0.0)
             sv = np.minimum(sv, (-b + np.sqrt(disc)) / a)
         up = MY > 1e-6
         sv = np.where(up, sv, INF)
-        XV = sv * MX
+        XV = OX + sv * MX
         YV = CY + sv * MY
         g["s_v"] = crop(sv)
         g["x_v"] = crop(XV)
@@ -174,12 +179,13 @@ class Plate(Scene):
         # aisle ceiling
         SAC = np.where(up, (YA - CY) / np.where(up, MY, 1.0), INF)
         g["fwx_ac"] = _fwidth(np.where(up, SAC * MX, 0.0)).reshape(-1)
+        DX = lambda X0: crop((X0 - SG * OX) / AMX)
         g["fwz_ac"] = _fwidth(np.where(up, SAC, 0.0)).reshape(-1)
         # planes along the walls
-        sa = crop((W - SXD) / AMX)
-        sb = crop(W / AMX)
-        sc = crop(XB / AMX)
-        saw = crop(XA / AMX)
+        sa = DX(W - SXD)
+        sb = DX(W)
+        sc = DX(XB)
+        saw = DX(XA)
         my = g["my"]
         g["sa"], g["sb"], g["sc"], g["saw"] = sa, sb, sc, saw
         g["ya"] = CY + sa * my
@@ -205,7 +211,7 @@ class Plate(Scene):
         k0 = np.where(floor0, K_FLOOR, np.where(vault0, K_VAULT, K_WALL)).astype(np.int8)
         g["s0"], g["k0"] = s0, k0
         # sun shafts: the view ray maps to a line in the window plane
-        qy0 = CY + W * LY / LX
+        qy0 = CY - (OX - W) * LY / LX
         qyd = g["my"] - g["mx"] * (LY / LX)
         with np.errstate(divide="ignore", invalid="ignore"):
             s1 = (Y_W0 - qy0) / qyd
@@ -214,12 +220,12 @@ class Plate(Scene):
         hi = np.where(np.abs(qyd) > 1e-6, np.maximum(s1, s2), INF)
         g["sh_a"] = np.maximum(lo, 0.0).astype(F32)
         g["sh_b"] = np.minimum(hi, sb).astype(F32)
-        g["sh_qz0"] = F32(W * LZ / LX)
+        g["sh_qz0"] = F32(-(OX - W) * LZ / LX)
         g["sh_qzd"] = (1.0 - g["mx"] * (LZ / LX)).astype(F32)
         g["sh_idx"] = np.nonzero(g["sh_b"] > g["sh_a"] + 1e-4)[0]
         # luminous haze: brighter toward the vanishing point
-        r2 = g["mx"] ** 2 + (g["my"] - 0.0) ** 2
-        g["haze"] = (0.10 + 0.55 * np.exp(-r2 / 0.012) + 0.10 * np.exp(-r2 / 0.15)).astype(F32)
+        r2 = g["mx"] ** 2 + g["my"] ** 2
+        g["haze"] = (0.05 + 0.42 * np.exp(-r2 / 0.012) + 0.08 * np.exp(-r2 / 0.15)).astype(F32)
         self.g = g
         # window-glass lookup texture over (du, v)
         nu, nv = 96, 192
@@ -230,6 +236,8 @@ class Plate(Scene):
         self.tex = np.clip(0.5 - gl / 0.012, 0.0, 1.0).astype(F32).reshape(-1)
         self.tex_n = (nu, nv)
         self.depth = np.zeros(h * w, dtype=F32)
+        self.SUPER = float(self.BAYS * L)
+        self.tab_z = ((np.arange(self.BAYS * 160) + 0.5) * (self.SUPER / (self.BAYS * 160))).astype(F32)
 
     # ------------------------------------------------------------ helpers
     def glass_at(self, qz, qy):
@@ -250,9 +258,28 @@ class Plate(Scene):
         return self.glass_at(qz, qy) * self.cloud(qz)
 
     def cloud(self, qz):
-        t = self._t
-        c = 0.62 + 0.22 * np.sin(math.tau * (qz / 3.0 + t / 12.0)) + 0.16 * np.sin(math.tau * (qz / 4.5 - t / 18.0) + 1.3)
-        return np.clip(c, 0.15, 1.0) * self._sun
+        """Sunlight let through by the passing clouds (periodic: 9 bays x 36 s)."""
+        u = math.tau * self._t / self.DURATION
+        c = (0.50 + 0.30 * np.sin(math.tau * qz / 4.5 + u) + 0.22 * np.sin(math.tau * qz / 3.0 - 2 * u + 1.7)
+             + 0.14 * np.sin(math.tau * qz / 2.25 + 3 * u + 0.4))
+        c = np.clip((c - 0.52) / 0.30, 0.0, 1.0)
+        return (c * c * (3.0 - 2.0 * c) * 0.92 + 0.08) * self._sun
+
+    def build_table(self):
+        """Cumulative, cloud-weighted lancet cross-section along the window
+        plane over one super-period (lets the shaft integral stay exact)."""
+        n = self.tab_z.size
+        wgt = self._inwin(self.tab_z) * self.cloud(self.tab_z).astype(F32)
+        cum = np.empty(n + 1, dtype=np.float64)
+        cum[0] = 0.0
+        np.cumsum(wgt * (self.SUPER / n), out=cum[1:])
+        self.tab_cum = cum.astype(F32)
+        self.tab_x = np.linspace(0.0, self.SUPER, n + 1).astype(F32)
+
+    def _cumw(self, z):
+        P = self.SUPER
+        k = np.floor(z / P)
+        return k * self.tab_cum[-1] + np.interp(z - k * P, self.tab_x, self.tab_cum).astype(F32)
 
     # ------------------------------------------------------------------ cast
     def cast(self, zc):
@@ -265,10 +292,15 @@ class Plate(Scene):
         sa, sb, sc = g["sa"][i], g["sb"][i], g["sc"][i]
         za = zc + sa
         e = np.mod(za + SZ, L)
-        in_n = e < 2.0 * SZ
-        sw = sa + (L - e)
-        yw = self.CY + sw * my
-        hit_w = (~in_n) & (sw < sb) & (yw <= YS)
+        if self.SHAFTS:
+            in_n = e < 2.0 * SZ
+            sw = sa + (L - e)
+            yw = self.CY + sw * my
+            hit_w = (~in_n) & (sw < sb) & (yw <= YS)
+        else:
+            in_n = np.zeros(e.shape, dtype=bool)
+            hit_w = in_n
+            sw = sa
         yb = g["yb"][i]
         low = yb <= YS
         zb = zc + sb
@@ -326,7 +358,7 @@ class Plate(Scene):
         mxa, mya = g["mx"], g["my"]
 
         def amb(y):
-            return 0.085 + 0.07 * np.clip(y / Y_APEX, 0.0, 1.0)
+            return 0.022 + 0.035 * np.clip(y / Y_APEX, 0.0, 1.0)
 
         # --------------------------------------------------------- floors
         for kf in (K_FLOOR, K_AFLOOR):
@@ -337,22 +369,23 @@ class Plate(Scene):
             z = zc + g["s_fl"][i]
             fwx = g["fwx_fl"][i]
             fwz = g["fwz_fl"][i]
-            jx = _ln(_per(x, 0.5), fwx) * _fade(0.5, fwx)
-            jz = _ln(_per(z, 0.5), fwz) * _fade(0.5, fwz)
+            jx = _ln(_per(x, 0.5), fwx) * _fade(0.5, fwx, 3.0, 8.0)
+            jz = _ln(_per(z, 0.5), fwz) * _fade(0.5, fwz, 4.0, 12.0) * 0.45
             joint = np.maximum(jx, jz)
             if kf == K_FLOOR:
                 sun = self.sun_on(x, F32(0.0), z)
-                base = 0.065 + 1.15 * sun
-                lum[i] = base + joint * (0.16 + 0.25 * sun)
+                base = 0.02 + 0.72 * sun
+                lum[i] = base + joint * (0.22 + 0.15 * sun)
             else:
-                lum[i] = 0.02 + 0.05 * joint
+                lum[i] = 0.01 + 0.10 * joint
         # --------------------------------------------------------- walls
         i = np.nonzero(kind == K_WALL)[0]
         if i.size:
             y = CY + g["sb"][i] * mya[i]
             z = zc + g["sb"][i]
-            fwz = g["fwz_x"][i] * W
-            fwy = g["fwy_x"][i] * W
+            xo = W + g["xoff"][i]
+            fwz = g["fwz_x"][i] * xo
+            fwy = g["fwy_x"][i] * xo
             du = np.mod(z, L) - 0.5 * L
             adu = np.abs(du)
             stone = amb(y)
@@ -361,9 +394,13 @@ class Plate(Scene):
             d_arc = _arch_sdf(adu, y, SA, Y_CAP, RA)
             hood = _ln(np.abs(d_arc - 0.07), np.maximum(fwz, fwy)) * (y > Y_CAP - 0.2)
             capl = _ln(np.abs(y - Y_CAP), fwy) * (adu > SA)
-            lines = np.maximum(hood * 0.8, capl * 0.7)
-            lines = np.maximum(lines, _ln(np.abs(y - Y_SC1), fwy) * 0.9)
-            lines = np.maximum(lines, _ln(np.abs(y - Y_SC2), fwy) * 0.9)
+            lines = np.maximum(hood * 0.55, capl * 0.5)
+            uu = np.mod(z + 0.5 * L, L) - 0.5 * L
+            shf = np.maximum(_ln(np.abs(np.abs(uu) - SZ), fwz, 1.0), _ln(np.abs(uu), fwz, 0.8) * 0.5)
+            lines = np.maximum(lines, shf * (y < YS) * _fade(2 * SZ, fwz, 2.0, 5.0))
+            lines = np.maximum(lines, _ln(np.abs(y - Y_SC1), fwy, 1.3))
+            lines = np.maximum(lines, _ln(np.abs(y - Y_SC2), fwy, 1.3))
+            lines = np.maximum(lines, _ln(np.abs(y - YS), fwy, 1.1) * 0.8)
             # triforium: four small arches per bay
             tb = (y > Y_T0) & (y < Y_T1)
             q = (L - 2 * SZ) / 4.0
@@ -371,52 +408,53 @@ class Plate(Scene):
             st = 0.5 * q - 0.022
             d_tr = np.maximum(_arch_sdf(np.abs(ut), y, st, Y_T1 - 0.17, 2.0 * st), Y_T0 + 0.02 - y)
             hole = tb & (d_tr < 0.0) & (adu < 0.5 * L - SZ)
-            v = np.where(hole, F32(0.012), v)
-            lines = np.maximum(lines, _ln(np.abs(d_tr), np.maximum(fwz, fwy)) * tb * 0.75)
+            v = np.where(hole, F32(0.0), v)
+            lines = np.maximum(lines, _ln(np.abs(d_tr), np.maximum(fwz, fwy)) * tb * 0.45 * _fade(q, fwz, 5.0, 12.0))
             # clerestory
             cb = y > Y_SC2
             if np.any(cb):
                 gl, hd = _window_sdf(du, y)
                 glass = cb & (gl < 0.0)
                 right = g["sg"][i] > 0
-                win = np.where(right, 1.25 * self.cloud(z) + 0.25, F32(0.42))
+                win = np.where(right, 0.30 + 1.10 * self.cloud(z), F32(0.30))
                 v = np.where(glass, win, v)
                 lines = np.maximum(lines, _ln(np.abs(hd), np.maximum(fwz, fwy)) * cb * 0.8)
-                lines = np.maximum(lines, _ln(np.abs(gl), np.maximum(fwz, fwy)) * cb * (~glass) * 0.6)
-            lum[i] = v + lines * 0.42
+                lines = np.maximum(lines, _ln(np.abs(gl), np.maximum(fwz, fwy)) * cb * (~glass) * 0.6 * _fade(0.3, fwz, 4.0, 10.0))
+            lum[i] = v + lines * 0.85
         # ----------------------------------------------- vaulting shafts
         i = np.nonzero(kind == K_SHN)[0]
         if i.size:
             y = CY + g["sa"][i] * mya[i]
-            fwy = g["fwy_x"][i] * (W - SXD)
-            v = amb(y) + 0.06
+            fwy = g["fwy_x"][i] * (W - SXD + g["xoff"][i])
+            v = amb(y) + 0.42
             ring = np.maximum(_ln(np.abs(y - Y_CAP), fwy), _ln(np.abs(y - Y_SC1), fwy))
             ring = np.maximum(ring, _ln(np.abs(y - YS), fwy))
-            lum[i] = v + 0.45 * ring
+            lum[i] = v + 0.5 * ring
         i = np.nonzero(kind == K_SHW)[0]
         if i.size:
             si = s[i]
             y = CY + si * mya[i]
             fwy = si * g["fw_my"][i]
-            v = amb(y) + 0.10
+            v = amb(y) + 0.62
             ring = np.maximum(_ln(np.abs(y - Y_CAP), fwy), _ln(np.abs(y - Y_SC1), fwy))
-            lum[i] = v + 0.45 * ring
+            lum[i] = v + 0.4 * ring
         # ------------------------------------------------- pier fronts
         i = np.nonzero(kind == K_JAMB)[0]
         if i.size:
             si = s[i]
             y = CY + si * mya[i]
-            X = np.abs(si * mxa[i])
+            X = np.abs(self.OX + si * mxa[i])
             fwx = si * g["fw_mx"][i]
             fwy = si * g["fw_my"][i]
-            col = _ln(_per(X - W - 0.05, 0.10), fwx) * _fade(0.10, fwx)
+            col = _ln(_per(X - W - 0.10, 0.20), fwx) * _fade(0.20, fwx, 4.0, 10.0)
             cap = np.maximum(_ln(np.abs(y - Y_CAP), fwy), _ln(np.abs(y - (Y_CAP - 0.09)), fwy) * 0.8)
             base = np.maximum(_ln(np.abs(y - 0.16), fwy), _ln(np.abs(y - 0.30), fwy) * 0.6)
-            v = amb(y) + 0.11
-            lum[i] = v + 0.38 * np.maximum(col * (y < Y_CAP - 0.09) * (y > 0.30), np.maximum(cap, base))
+            v = amb(y) + 0.025
+            sun = self.sun_on(self.OX + si * mxa[i], y, zc + si) * (g["sg"][i] < 0)
+            lum[i] = v + 0.9 * sun + 0.50 * np.maximum(cap, base)
         i = np.nonzero(kind == K_SOFF)[0]
         if i.size:
-            lum[i] = 0.05
+            lum[i] = 0.02
         # ------------------------------------------------------- aisles
         i = np.nonzero(kind == K_AWALL)[0]
         if i.size:
@@ -427,14 +465,16 @@ class Plate(Scene):
             right = g["sg"][i] > 0
             glass = d < 0.0
             mull = np.abs(np.mod(z, L) - 0.5 * L) < 0.012
-            lum[i] = np.where(glass & ~mull, np.where(right, F32(0.95), F32(0.5)), F32(0.025))
+            fw = (g["fwz_x"][i] + g["fwy_x"][i]) * (XA + g["xoff"][i])
+            fr = _ln(np.abs(d), fw) * (y > AW_0 - 0.1)
+            lum[i] = np.where(glass & ~mull, np.where(right, F32(0.42), F32(0.24)), F32(0.02)) + 0.30 * fr
         i = np.nonzero(kind == K_ACEIL)[0]
         if i.size:
             sac = (YA - CY) / mya[i]
             z = zc + sac
             fwz = g["fwz_ac"][i]
             rib = _ln(_per(z, L), fwz)
-            lum[i] = 0.02 + 0.10 * rib
+            lum[i] = 0.015 + 0.18 * rib
         # -------------------------------------------------------- vault
         i = np.nonzero(kind == K_VAULT)[0]
         if i.size:
@@ -446,7 +486,8 @@ class Plate(Scene):
             du = u - 0.5 * L
             ax = np.abs(x)
             fw = fwx + fwy + fwz
-            tr = _ln(np.minimum(u, L - u), fwz, 1.3)
+            near = _fade(2.0 * W, fwx, 12.0, 40.0)
+            tr = _ln(np.minimum(u, L - u), fwz, 2.2) * _fade(L, fwz, 5.0, 14.0)
             # diagonal ribs: straight in plan
             dg1 = np.abs((u - 0.0) * 2 * W - (x + W) * L) / math.hypot(2 * W, L)
             dg2 = np.abs((u - 0.0) * 2 * W - (W - x) * L) / math.hypot(2 * W, L)
@@ -457,12 +498,12 @@ class Plate(Scene):
             gl, hd = _window_sdf(du, y)
             glass = (gl < 0.0) & (ax > 0.5)
             right = x > 0
-            win = np.where(right, 1.25 * self.cloud(z) + 0.25, F32(0.42))
+            win = np.where(right, 0.30 + 1.10 * self.cloud(z), F32(0.30))
             side_web = ax / W > np.abs(du) / (0.5 * L)
-            web = 0.075 + 0.05 * np.clip((y - YS) / (Y_APEX - YS), 0, 1) + 0.03 * side_web
+            web = 0.03 + 0.03 * np.clip((y - YS) / (Y_APEX - YS), 0, 1) + 0.02 * side_web
             boss = np.sqrt(x * x + du * du) < 0.05
-            ribs = np.maximum.reduce([tr, dg * 0.9, ridge, fo * 0.8, _ln(np.abs(hd), fw) * 0.7])
-            v = web + ribs * 0.45 + boss * 0.4
+            ribs = np.maximum.reduce([tr, dg * 0.55 * near, ridge * near, fo * 0.6 * near, _ln(np.abs(hd), fw) * 0.5 * near])
+            v = web + ribs * 1.0 + boss * 0.8
             lum[i] = np.where(glass, win, v)
         return lum
 
@@ -492,16 +533,24 @@ class Plate(Scene):
         q0 = zc + g["sh_qz0"]
         za = q0 + sa * qd
         zb = q0 + sb * qd
-        cov = self._cum(zb) - self._cum(za)
+        cov = self._cumw(zb) - self._cumw(za)
         dz = zb - za
-        frac = np.where(np.abs(dz) > 1e-4, cov / np.where(np.abs(dz) > 1e-4, dz, 1.0), 0.0)
+        big = np.abs(dz) > 1e-4
+        frac = np.where(big, cov / np.where(big, dz, 1.0), self._inwin(za) * self.cloud(za))
         lam = self.FOG * 0.8
         nrm = g["nrm"][i]
-        wgt = lam * (np.exp(-sa * nrm / lam) - np.exp(-sb * nrm / lam)) / nrm
-        val = np.where(ok, frac * wgt, 0.0) * self.cloud(0.5 * (za + zb))
+        a1 = nrm / lam
+        a2 = a1 + 1.0 / 0.6
+        wgt = (np.exp(-sa * a1) - np.exp(-sb * a1)) / a1 - (np.exp(-sa * a2) - np.exp(-sb * a2)) / a2
+        val = np.where(ok, frac * wgt, 0.0)
         out = np.zeros(s.shape, dtype=F32)
         out[i] = val
         return out
+
+    @staticmethod
+    def _inwin(z):
+        r = np.mod(z, L)
+        return (np.abs(r - (0.5 * L - CLX)) < SL) | (np.abs(r - (0.5 * L + CLX)) < SL)
 
     @staticmethod
     def _cum(z):
@@ -519,12 +568,17 @@ class Plate(Scene):
         self._t = lt
         self._sun = 1.0
         zc = (self.BAYS * L / self.DURATION) * lt
+        self.build_table()
         s, kind, elem = self.cast(zc)
         lum = self.shade(zc, s, kind)
+        lum *= 0.30 + 0.70 * np.clip((s - 0.7) / 3.0, 0.0, 1.0)
         e = self.edges(s, kind, elem, f.h, f.w)
-        lum = np.where(e, np.maximum(lum, F32(0.55)), lum)
+        ef = np.clip((8.5 - s) / 4.5, 0.0, 1.0)
+        lum = np.where(e, np.maximum(lum, ef), lum)
         g = self.g
         fog = np.exp(-s * g["nrm"] / self.FOG)
         lum = lum * fog + g["haze"] * (1.0 - fog)
-        lum += 0.30 * self.shafts(zc, s)
+        sh = self.shafts(zc, s)
+        bt = np.clip((sh - 0.05) / 0.27, 0.0, 1.0)
+        lum += 0.62 * bt * bt * (3.0 - 2.0 * bt)
         f.lum[:] = lum.reshape(f.h, f.w)

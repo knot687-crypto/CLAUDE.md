@@ -1,43 +1,57 @@
-"""ROSA -- Plate VIII: the rose window (fenestra rotunda).
+"""ROSA -- Plate VIII: the great rose window, igniting.
 
-Storyboard (40 s, loops seamlessly)
+Storyboard (36 s, loops seamlessly)
 -----------------------------------
- 0-3 s    the stone is drawn first, in the dark; then light floods the glass.
- 0-10     FIG. I    ROSA COELI     12-fold: sexfoil oculus, twelve lancet petals
-                                   under pointed heads, roundels between them.
- 10-20    FIG. II   ROSA BOREALIS  two tiers: 8 round-headed lights inside 16
-                                   split lancets, roundels on the rim.
- 20-30    FIG. III  ROTA FORTUNAE  wheel window: hub, 24 colonnettes, round arcade.
- 30-40    FIG. IV   ROSA FLAMMEA   flamboyant: interlaced curved daggers (mouchettes).
- Each design ends with a *bloom morph*: a ring of light opens from the centre
- and the next design swirls into place behind it (kaleidoscope).
- Throughout, the sun sweeps round the window once per loop, clouds drift over
- the glass and rays stream out of the sunlit rim into the dark nave.
- Scan bar: the glass under and behind the copier lamp blooms; as the lamp
- crosses the centre the whole window ignites -- glass blown out, rays
- flaring -- then settles as the lamp moves on.
+ 0-2 s    Night.  The rose is a black wheel of stone; only the last embers of
+          the previous cycle smoulder in the oculus, and the roll mouldings
+          of the frame are barely there.
+ 2-13     IGNITIO.  Light catches pane by pane along an Archimedean spiral --
+          oculus, the sexfoil, the twelve lancet petals band by band, their
+          pointed heads, the spandrel roundels, the ring of 24 roundels --
+          each pane striking like a candle wick: a white flash and a spark,
+          then it settles to its own glass tone.  Every new flame sends a
+          pulse down the god rays.  The spiral accelerates as it widens.
+ 13-18    FLAGRATIO.  The whole rose blazes: the glass overexposes to white,
+          a star bursts in the oculus, the rays fan out at full strength
+          through the dusty nave.
+ 18-24    The light breathes; cloud shadows drift across the glass, so the
+          panes brighten and dim in slow travelling patches.  Dust motes
+          glitter where they cross the beams.
+ 24-33    EXTINCTIO.  The panes go out from the rim inwards, reversing the
+          spiral; each falls to a flickering ember and then to black.
+ 33-36    The oculus smoulders last -- and is the first to strike again.
+ Scan bar: as the copier lamp passes, every pane it crosses flares white,
+ the lead junctions under it throw sparkles (refraction glints), the rays
+ surge, and the panes it has passed keep a fading afterglow -- even in the
+ dark phase the lamp briefly lights the rose.
 
 Technique
 ---------
-Per-pixel polar coordinates around the window centre (``f.aspect`` keeps it
-round).  Every tracery member is a 2D distance function evaluated after
-folding the angle by the member's own symmetry (and mirroring): rings, radial
-colonnettes, pointed / round arch heads, roundels, cusped foils (union of
-lobe circles -- exact through angular folding), spiral daggers.  Stone is
-drawn as crisp anti-aliased bright strokes (the engraving).  Glass panes are
-*flat* tones keyed by which stone shapes enclose them (rings crossed, sector
-parity, inside arch heads / roundels / foils, spiral lattice cell), so the
-glyph mapper renders them as calm hatching while the strokes take line
-glyphs.  A cached per-design structure-tensor pass (``f.custom``) replaces
-hatch glyphs that land on stone with the stroke's own direction glyph
-(``| / \\ - _``) -- a cell-wide vertical stroke otherwise looks "flat" to the
-mapper.  Light: periodic value-noise clouds (sampled on a circle in noise
-space, so t and t+40 s match) plus a rotating sun beam.  God rays: glass
-emission around the rim is binned by angle (bincount), thresholded to the
-sunlit side and streamed radially outwards with travelling pulses.  The
-frame (mouldings, voussoirs, square bay, spandrel quatrefoils, flanking
-two-light lancets) is a static layer.  Designs are cached per canvas size;
-only the incoming swirling design is evaluated live during a morph.
+Tracery (``_rosa_tracery``): a polar distance-function model -- rings,
+radial mullions, equilateral-ish pointed arch heads, cusped sexfoil, saddle
+bars, roundels -- folded by each member's own symmetry and unioned into one
+stone SDF.  Stroke widths are *cell-hinted*: never thinner than one terminal
+cell measured along the stroke's normal, so every lead line survives the
+2x4 sub-cell raster as a clean dark separation.  Panes are labelled
+analytically (ring/sector/band/quadrant), giving ~100-200 panes with exact
+centroids, extents and zones.
+
+Light is computed **per pane** (a few hundred floats per frame): ignition and
+extinction times from the spiral order, flash + ember curves, a periodic
+cloud field sampled at the pane centroids (noise sampled on a circle in time,
+so t and t+36 s agree), a global blaze/breath gain, scan-bar flare.  One
+gather paints the panes; a static per-pixel texture (edge falloff +
+anisotropic value-noise streaks, a different grain direction per pane) makes
+the glass.  Stone stays black, so the glyph mapper draws pane outlines with
+shape glyphs and pane bodies with the hatch ramp.
+
+God rays: the pane emission is gathered at half resolution and radially
+blurred towards a vanishing point just above the oculus (14 precomputed
+gather indices, the classic screen-space light-scattering march), then
+modulated by a dust field -- angular value noise on a circle plus outward
+travelling puffs -- and laid mostly over the dark wall.  Dust motes are
+deterministic periodic orbits whose brightness is the ray field under them
+times a sharp twinkle.  Sparks are small 4-point star stamps.
 """
 from __future__ import annotations
 
@@ -45,486 +59,272 @@ import math
 
 import numpy as np
 
-from ..engine import mathx as mx
 from ..engine import noise as nz
-from ..engine import raster as rs
 from ..engine.scene import Scene
+from . import _rosa_tracery as tr
 
 TAU = 2.0 * math.pi
 F32 = np.float32
-T_LOOP = 40.0        # seconds for the whole cycle
-SEG = 10.0           # seconds per design
-MORPH = 2.6          # bloom-morph duration at the end of each segment
-UP = math.pi / 2     # sector axes point straight up
-NBINS = 480          # angular bins for the rays
-GLASS_R = 0.985      # glass ends here; main ring at 1.0
-
-# stroke half widths in pixels (scaled gently with the window size)
-HW = {"M": 0.95, "m": 0.8, "t": 0.62, "h": 0.48}
-HATCH = np.array(list("xX#%&@=+"), dtype="<U1")
+T_LOOP = 36.0
+IGN0, IGN1 = 1.9, 12.4      # spiral ignition window
+EXT0, EXT1 = 24.0, 33.0     # extinction window (rim first, oculus last)
+K_RAY = 14                  # radial-blur taps
+RAY_S = 0.925               # scale per tap
+RAY_DECAY = 0.93
 
 
-# ---------------------------------------------------------------------------
-# geometry helpers (all distances in units of the window radius R)
-# ---------------------------------------------------------------------------
-def _fold(th, n, rot):
-    """Angle relative to the nearest of n axes starting at ``rot``: (phi, k)."""
-    a = TAU / n
-    rel = th - rot
-    k = np.floor(rel / a + 0.5)
-    return (rel - k * a).astype(F32), k.astype(np.int64)
+def _ss(e0, e1, x):
+    t = np.clip((np.asarray(x, dtype=F32) - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
-def _sector_xy(rho, th, n, rot, edge):
-    a = TAU / n
-    phi, k = _fold(th, n, rot + (a / 2 if edge else 0.0))
-    return rho * np.cos(phi), rho * np.sin(phi), k
+def _h01(i, seed):
+    i = np.asarray(i, dtype=np.int64)
+    return ((nz.hash2(i, np.full_like(i, seed), 7) >> np.uint32(8)).astype(F32) * F32(1.0 / 16777216.0))
 
 
-def arch_geom(n, rs_, ka):
-    a = TAU / n
-    xs = rs_ * math.cos(a / 2)
-    ys = rs_ * math.sin(a / 2)
-    ra = ka * ys
-    cy = ys - ra
-    apex = xs + math.sqrt(max(ra * ra - cy * cy, 0.0))
-    return xs, ys, ra, cy, apex
+def gain(tau):
+    """Global light level of the glass (scalar or array of loop times)."""
+    tau = np.asarray(tau, dtype=F32)
+    surge = _ss(12.4, 14.2, tau) * (1.0 - _ss(15.0, 18.6, tau))
+    breath = 0.07 * np.sin(TAU * tau / 4.5) * _ss(15.5, 18.0, tau) * (1.0 - _ss(23.0, 25.0, tau))
+    dim = 0.16 * _ss(20.0, 25.0, tau)
+    return 1.0 + 0.8 * surge + breath - dim
 
 
-def _spiral_off(rho, r0, r1, twist):
-    s = np.clip((rho - r0) / (r1 - r0), 0.0, 1.0)
-    q = s * (math.pi / 2)
-    g = np.sin(q)
-    dg = np.cos(q) * (math.pi / 2) / (r1 - r0)
-    return twist * g, twist * dg
+def _star(size, ratio=0.55):
+    """Offsets and weights of a 4-point star with short diagonal rays."""
+    oy, ox, wt = [0], [0], [1.0]
+    L = int(size)
+    for d in range(1, L + 1):
+        fall = (1.0 - d / (L + 1.0)) ** 1.6
+        for sx_ in (-1, 1):
+            oy.append(0), ox.append(sx_ * d), wt.append(fall)
+        if d <= int(round(L * ratio)):
+            for sy_ in (-1, 1):
+                oy.append(sy_ * d), ox.append(0), wt.append(fall)
+        if d <= max(1, L // 3):
+            for sx_ in (-1, 1):
+                for sy_ in (-1, 1):
+                    oy.append(sy_ * d), ox.append(sx_ * d), wt.append(0.5 * fall)
+    return np.array(oy, np.int64), np.array(ox, np.int64), np.array(wt, F32)
 
 
-def _hash01(key, seed):
-    return (nz.hash2(key, seed, 17) >> np.uint32(8)).astype(F32) * F32(1.0 / 16777216.0)
-
-
-# ---------------------------------------------------------------------------
-# the four designs (members chosen to stay legible down to R ~ 45 px)
-# ---------------------------------------------------------------------------
-def _designs():
-    tw = 0.62 * TAU / 8
-    return [
-        dict(
-            name="ROSA COELI", fig="I",
-            elements=[
-                ("foil", 0.118, 6, "m", 1.0, UP),
-                ("boss", 0.026, 1.0),
-                ("ring", 0.17, "M", 1.0),
-                ("spokes", 12, 0.17, 0.25, "t", 0.85, True),
-                ("ring", 0.25, "M", 1.0),
-                ("spokes", 12, 0.25, 0.55, "M", 1.0, True),
-                ("arches", 12, 0.55, 2.0, "M", 1.0),
-                ("circles", 12, 0.795, 0.098, "m", 1.0, True),
-                ("circles", 12, 0.885, 0.062, "t", 0.9, False),
-            ],
-        ),
-        dict(
-            name="ROSA BOREALIS", fig="II",
-            elements=[
-                ("foil", 0.1, 4, "m", 1.0, UP + math.pi / 4),
-                ("boss", 0.022, 1.0),
-                ("ring", 0.135, "M", 1.0),
-                ("spokes", 8, 0.135, 0.30, "m", 1.0, True),
-                ("arches", 8, 0.30, 1.0, "m", 1.0),
-                ("ring", 0.44, "M", 1.0),
-                ("spokes", 16, 0.44, 0.68, "M", 1.0, True),
-                ("arches", 16, 0.68, 1.6, "M", 1.0),
-                ("spokes", 16, 0.44, 0.615, "h", 0.7, False),
-                ("circles", 16, 0.857, 0.068, "m", 1.0, True),
-            ],
-        ),
-        dict(
-            name="ROTA FORTUNAE", fig="III",
-            elements=[
-                ("boss", 0.034, 1.0),
-                ("ring", 0.075, "t", 0.9),
-                ("ring", 0.13, "M", 1.0),
-                ("spokes", 12, 0.13, 0.24, "m", 1.0, True),
-                ("ring", 0.24, "M", 1.0),
-                ("spokes", 24, 0.24, 0.74, "m", 1.0, True),
-                ("ring", 0.47, "t", 0.85),
-                ("arches", 24, 0.74, 1.0, "m", 1.0),
-                ("ring", 0.865, "M", 1.0),
-                ("spokes", 48, 0.865, GLASS_R, "t", 0.85, True),
-            ],
-        ),
-        dict(
-            name="ROSA FLAMMEA", fig="IV",
-            elements=[
-                ("foil", 0.112, 8, "m", 1.0, UP),
-                ("boss", 0.024, 1.0),
-                ("ring", 0.145, "M", 1.0),
-                ("spiral", 8, 0.145, 0.92, tw, "M", 1.0, 1),
-                ("spiral", 8, 0.145, 0.92, tw, "M", 1.0, -1),
-                ("ring", 0.53, "t", 0.75),
-                ("ring", 0.92, "m", 1.0),
-            ],
-        ),
-    ]
-
-
-DESIGNS = _designs()
-
-
-def eval_design(D, rho, th, R, rot, sc, seed=0):
-    """(coverage, stroke_light, glass_tone) for points (rho, th).
-
-    The glass tone of a point is a hash of *which stone shapes enclose it*, so
-    every pane is flat and pane borders always coincide with tracery.
-    """
-    cov = np.zeros(rho.shape, F32)
-    sl = np.zeros(rho.shape, F32)
-    key = np.zeros(rho.shape, np.int64)
-    jewel = np.zeros(rho.shape, F32)
-    for i, el in enumerate(D["elements"]):
-        kind = el[0]
-        prime = (i + 3) * 7919
-        if kind == "ring":
-            _, r, wk, br = el
-            d = np.abs(rho - r)
-            key += (rho > r) * prime
-        elif kind == "spokes":
-            _, n, r0, r1, wk, br, edge = el
-            X, Y, k = _sector_xy(rho, th, n, rot, edge)
-            Ya = np.abs(Y)
-            d = np.hypot(X - np.clip(X, r0, r1), Ya)
-            inr = (rho > r0) & (rho < r1)
-            if edge:  # sectors between edge spokes are the axis sectors
-                _, ka = _fold(th, n, rot)
-                key += inr * ((ka % 2) + 1) * prime
-            else:
-                key += inr * ((Y > 0) + 1) * prime
-        elif kind == "arches":
-            _, n, rs_, ka_, wk, br = el
-            a = TAU / n
-            phi, _ = _fold(th, n, rot)
-            X = rho * np.cos(phi)
-            Y = np.abs(rho * np.sin(phi))
-            xs, ys, ra, cy, _apex = arch_geom(n, rs_, ka_)
-            dc = np.hypot(X - xs, Y - cy)
-            d = np.where(X >= xs, np.abs(dc - ra), np.hypot(X - xs, Y - ys))
-            inside = (X >= xs) & (dc < ra)
-            key += inside * prime
-            jewel += inside * 0.08
-        elif kind == "circles":
-            _, n, rc, r, wk, br, edge = el
-            X, Y, _k = _sector_xy(rho, th, n, rot, edge)
-            q = np.hypot(X - rc, Y)
-            d = np.abs(q - r)
-            inside = q < r
-            key += inside * prime
-            jewel += inside * 0.22
-        elif kind == "foil":
-            _, r, lobes, wk, br, lrot = el
-            psi = th - (lrot + (rot - UP))
-            b = TAU / lobes
-            psi = psi - b * np.floor(psi / b + 0.5)
-            sd = np.hypot(rho * np.cos(psi) - r * 0.47, rho * np.sin(psi)) - r * 0.53
-            d = np.abs(sd)
-            key += (sd < 0) * prime
-            jewel += (sd < 0) * 0.3
-        elif kind == "spiral":
-            _, n, r0, r1, twist, wk, br, dirn = el
-            a = TAU / n
-            off, slope = _spiral_off(rho, r0, r1, twist)
-            rel = th - rot - dirn * off
-            phi = rel - a * np.floor(rel / a + 0.5)
-            dd = rho * np.abs(phi) / np.sqrt(1.0 + (rho * slope) ** 2)
-            gap = np.maximum(np.maximum(r0 - rho, rho - r1), 0.0)
-            d = np.hypot(dd, gap)
-            j = np.floor(rel / a).astype(np.int64)
-            key += ((rho > r0) & (rho < r1)) * (j % 2 + 1) * prime
-        elif kind == "boss":
-            _, r, br = el
-            c = np.clip((r - rho) * R + 0.5, 0.0, 1.0).astype(F32)
-            np.maximum(cov, c, out=cov)
-            np.maximum(sl, c * br, out=sl)
-            continue
-        else:
-            continue
-        hw = HW[wk] * sc / R
-        c = np.clip((hw - d) * R + 0.5, 0.0, 1.0).astype(F32)
-        np.maximum(cov, c, out=cov)
-        np.maximum(sl, c * br, out=sl)
-    h = _hash01(key, seed + 11)
-    tone = 0.22 + 0.5 * h + jewel
-    tone = np.where(rho < GLASS_R, tone, 0.0).astype(F32)
-    return cov, sl, tone
-
-
-def orient_glyphs(C, rows, cols, sy, sx):
-    """Per-cell stroke direction glyph + cell stroke coverage from a coverage image."""
-    gy, gx = np.gradient(C)
-    a = rs.box_blur(gx * gx, 1).reshape(rows, sy, cols, sx).sum((1, 3))
-    b = rs.box_blur(gy * gy, 1).reshape(rows, sy, cols, sx).sum((1, 3))
-    c = rs.box_blur(gx * gy, 1).reshape(rows, sy, cols, sx).sum((1, 3))
-    ang = 0.5 * np.arctan2(2.0 * c, a - b)
-    beta = (np.degrees(ang) + 90.0) % 180.0  # line direction, y down
-    Cc = C.reshape(rows, sy, cols, sx)
-    wsum = Cc.sum((1, 3))
-    yc = (Cc.sum(3) * np.arange(sy, dtype=F32)[None, :, None]).sum(1) / np.maximum(wsum, 1e-6) / max(sy - 1, 1)
-    glyph = np.full((rows, cols), "|", dtype="<U1")
-    horiz = (beta < 25.0) | (beta >= 155.0)
-    glyph[horiz] = np.where(yc[horiz] > 0.62, "_", "-")
-    glyph[(beta >= 25.0) & (beta < 68.0)] = "\\"
-    glyph[(beta >= 112.0) & (beta < 155.0)] = "/"
-    coh = np.sqrt((a - b) ** 2 + 4.0 * c * c) / np.maximum(a + b, 1e-9)
-    return glyph, (wsum / (sy * sx)).astype(F32), coh.astype(F32)
-
-
-# ---------------------------------------------------------------------------
 class Plate(Scene):
     NAME = "rosa"
     PLATE = "VIII"
     TITLE = "ROSA"
-    SUBTITLE = "fenestra rotunda"
-    DURATION = 40.0
+    SUBTITLE = "rosa mystica"
+    DURATION = T_LOOP
     SX, SY = 2, 4
-    XEROX = {"grain": 0.035, "vignette": 0.22, "dropout": 0.008}
+    XEROX = {"grain": 0.04, "vignette": 0.2, "dropout": 0.008}
 
     _cache = {}
 
+    # ------------------------------------------------------------------ setup
     def setup(self, f):
+        key = (f.h, f.w, round(f.aspect, 4), self.seed)
+        st = Plate._cache.get(key)
+        if st is None:
+            st = self._build(f)
+            Plate._cache[key] = st
+        self.__dict__.update(st)
+
+    def _build(self, f):
         h, w, asp = f.h, f.w, f.aspect
-        key = (h, w, f.rows, f.cols, round(asp, 4), self.seed)
-        cached = Plate._cache.get(key)
-        if cached is not None:
-            self.__dict__.update(cached)
-            return
-        R = min(0.405 * h, 0.94 * w * asp / 2.45)
+        R = min(0.405 * h, 0.36 * w * asp)
         cx, cy = 0.5 * w, 0.5 * h
         ys, xs = np.mgrid[0:h, 0:w].astype(F32)
         u = ((xs + 0.5 - cx) * asp / R).astype(F32)
         v = (-(ys + 0.5 - cy) / R).astype(F32)
-        rho = np.hypot(u, v).astype(F32)
-        th = np.arctan2(v, u).astype(F32)
-        sc = float(np.clip(R / 78.0, 0.85, 1.35))
-        st = dict(R=R, cx=cx, cy=cy, sc=sc, h=h, w=w, rows=f.rows, cols=f.cols, sy=f.sy, sx=f.sx)
-        flat_rho = rho.reshape(-1)
-        flat_th = th.reshape(-1)
-        disc = np.flatnonzero(flat_rho < 0.99)
-        st["disc"] = disc
-        st["rho_d"] = flat_rho[disc]
-        st["th_d"] = flat_th[disc]
-        st["u_d"] = u.reshape(-1)[disc]
-        st["v_d"] = v.reshape(-1)[disc]
-        st["xpage_d"] = ((xs.reshape(-1)[disc] + 0.5) / w).astype(F32)
-        # static frame layer
-        fcov, fsl, side_tone = self._frame(u, v, rho, th, R, sc, asp)
-        st["frame_cov"] = fcov
-        st["frame_sl"] = fsl
-        st["side_tone"] = side_tone
-        # cached designs at rest + their stroke-direction glyph grids
-        st["designs"] = []
-        for D in DESIGNS:
-            cov, sl, tone = eval_design(D, st["rho_d"], st["th_d"], R, UP, sc, self.seed)
-            C = fcov.copy()
-            C.reshape(-1)[disc] = np.maximum(C.reshape(-1)[disc], cov)
-            og = orient_glyphs(C, f.rows, f.cols, f.sy, f.sx)
-            st["designs"].append((cov, sl, tone, og))
-        # rays: rim bins and outside pixels
-        bins_all = (np.floor((flat_th + math.pi) / TAU * NBINS).astype(np.int64)) % NBINS
-        rim = (st["rho_d"] > 0.42) & (st["rho_d"] < 0.97)
-        st["rim"] = np.flatnonzero(rim)
-        st["rim_bins"] = bins_all[disc][rim]
-        st["rim_count"] = np.maximum(np.bincount(st["rim_bins"], minlength=NBINS), 1).astype(F32)
-        out = np.flatnonzero(flat_rho >= 0.99)
-        st["out"] = out
-        st["rho_o"] = flat_rho[out]
-        st["th_o"] = flat_th[out]
-        st["bin_o"] = bins_all[out]
-        rng = np.random.default_rng(self.seed + 808)
-        st["ray_phase"] = (rng.random(NBINS) * TAU).astype(F32)
-        gain = rng.random(NBINS).astype(F32)
-        st["ray_gain"] = (gain ** 2.5).astype(F32)  # few strong streaks
-        st["ray_mask_o"] = (1.0 - np.clip(side_tone.reshape(-1)[out] * 6.0, 0.0, 1.0)).astype(F32)
-        st["glow_o"] = np.exp(-np.maximum(st["rho_o"] - 1.0, 0.0) / 0.05).astype(F32)
-        Plate._cache[key] = st
-        self.__dict__.update(st)
+        cw, ch = f.sx * asp / R, f.sy / R
+        G = tr.build(u, v, R, cw, ch)
+        n = G["n"]
+        zone, sub, kk = G["zone"], G["sub"], G["k"]
+        seed = self.seed
+        hs = _h01(np.arange(n), seed + 1)
+        # ---- glass tone per pane (kept mid-tone: blaze overexposes them)
+        tone = np.zeros(n, F32)
+        tone[zone == tr.Z_OC] = 0.74
+        sel = zone == tr.Z_LOBE
+        tone[sel] = 0.54 + 0.08 * hs[sel]
+        sel = zone == tr.Z_BODY
+        base = np.array([0.42, 0.62, 0.5, 0.58], F32)[np.minimum(sub[sel], 3)]
+        tone[sel] = base + 0.07 * (kk[sel] % 2) + 0.08 * (hs[sel] - 0.5)
+        tone[zone == tr.Z_HEAD] = 0.7
+        tone[zone == tr.Z_SPAN] = 0.74
+        sel = zone == tr.Z_RND
+        tone[sel] = np.where(kk[sel] % 2 == 0, 0.64, 0.48) + 0.06 * ((sub[sel] == 0) | (sub[sel] == 3)) \
+            + 0.06 * (hs[sel] - 0.5)
+        # ---- spiral ignition order
+        cu, cv = G["cu"], G["cv"]
+        rp = np.hypot(cu, cv)
+        ap = (np.arctan2(cu, cv) % TAU) / TAU
+        sig = 3.0 * rp / tr.RO + ap
+        sig[zone == tr.Z_OC] = 0.0
+        s = sig / max(float(sig.max()), 1e-6)
+        h2_ = _h01(np.arange(n), seed + 2)
+        t_on = (IGN0 + (IGN1 - IGN0) * s + 0.12 * (h2_ - 0.5)).astype(F32)
+        t_off = (EXT0 + (EXT1 - EXT0) * (1.0 - s) ** 0.85 + 0.3 * (hs - 0.5)).astype(F32)
+        fl_k = (7 + np.floor(_h01(np.arange(n), seed + 3) * 17)).astype(F32)
+        fl_ph = (_h01(np.arange(n), seed + 4) * TAU).astype(F32)
+        # ---- per-pixel glass texture
+        lab = G["lab"]
+        dpx = np.maximum(G["S"], 0.0) * R
+        tex = 0.8 + 0.2 * _ss(0.3, 3.2, dpx)
+        lab0 = np.maximum(lab, 0)
+        th = (_h01(np.arange(n), seed + 5) * math.pi)[lab0]
+        X, Y = xs * asp, ys
+        along = X * np.cos(th) + Y * np.sin(th)
+        across = -X * np.sin(th) + Y * np.cos(th)
+        streak = nz.value2(along * 0.06, across * 0.45, seed + 6)
+        tex = tex * (0.9 + 0.2 * streak)
+        gtex = np.where(lab >= 0, (1.0 - G["cov"]) * tex, 0.0).astype(F32)
+        lab_idx = np.where(lab >= 0, lab, n).astype(np.int32)
+        # pane extents on the page (for the scan bar)
+        gl = np.flatnonzero((lab.reshape(-1) >= 0) & (G["S"].reshape(-1) > 0))
+        lg = lab.reshape(-1)[gl]
+        xpg = (xs.reshape(-1)[gl] + 0.5) / w
+        pxmin = np.full(n, 2.0, F32)
+        pxmax = np.full(n, -1.0, F32)
+        np.minimum.at(pxmin, lg, xpg)
+        np.maximum.at(pxmax, lg, xpg)
+        # ---- frame mouldings (static faint stone lines)
+        mold = tr.mouldings(u, v, R)
+        mold *= (1.0 - G["cov"] * (np.hypot(u, v) < tr.RO + 0.02))
+        # ---- god rays at half resolution
+        h2, w2 = h // 2, w // 2
+        lab2 = lab_idx[1::2, 1::2].reshape(-1)
+        alpha2 = gtex.reshape(h2, 2, w2, 2).mean((1, 3)).reshape(-1).astype(F32)
+        vx, vy = 0.5 * cx, 0.5 * (cy - 0.1 * R)
+        Y2, X2 = np.mgrid[0:h2, 0:w2].astype(F32) + 0.5
+        idx = []
+        for k in range(1, K_RAY + 1):
+            sk = RAY_S ** k
+            xk = np.clip((vx + (X2 - vx) * sk).astype(np.int64), 0, w2 - 1)
+            yk = np.clip((vy + (Y2 - vy) * sk).astype(np.int64), 0, h2 - 1)
+            idx.append((yk * w2 + xk).reshape(-1).astype(np.int32))
+        wk = RAY_DECAY ** np.arange(1, K_RAY + 1, dtype=F32)
+        wk = (wk / wk.sum()).astype(F32)
+        du, dv = (X2 - vx) * 2.0 * asp / R, -(Y2 - vy) * 2.0 / R
+        r2 = np.hypot(du, dv)
+        rw = np.hypot((X2 - 0.5 * cx) * 2.0 * asp / R, (Y2 - 0.5 * cy) * 2.0 / R)
+        raymask = (0.16 + 0.84 * _ss(0.97, 1.15, rw)) * (1.0 - 0.35 * _ss(1.6, 2.6, rw))
+        th2 = np.arctan2(du, dv)
+        cth, sth = np.cos(th2).reshape(-1), np.sin(th2).reshape(-1)
+        rphase = nz.value2(cth * 2.2 + 7.0, sth * 2.2 - 3.0, seed + 8).astype(F32)
+        up = ((ys.astype(np.int64) // 2) * w2 + xs.astype(np.int64) // 2).reshape(-1).astype(np.int32)
+        # ---- dust motes (periodic orbits)
+        rng = np.random.default_rng(seed + 77)
+        nm = int(w * h * 0.0045)
+        mote = dict(
+            x=rng.random(nm) * w, y=rng.random(nm) * h,
+            ax=2.0 + rng.random(nm) * 7.0, ay=2.0 + rng.random(nm) * 9.0,
+            kx=rng.integers(1, 4, nm).astype(F32), ky=rng.integers(1, 4, nm).astype(F32),
+            px=rng.random(nm) * TAU, py=rng.random(nm) * TAU,
+            kt=rng.integers(25, 70, nm).astype(F32), pt=rng.random(nm) * TAU,
+            g=0.5 + rng.random(nm),
+        )
+        # ---- sparks
+        gpts = G["glints"]
+        gx = (cx + gpts[:, 0] * R / asp - 0.5).astype(F32)
+        gy = (cy - gpts[:, 1] * R - 0.5).astype(F32)
+        gxp = ((gx + 0.5) / w).astype(F32)
+        pcx = (cx + cu * R / asp - 0.5).astype(F32)
+        pcy = (cy - cv * R - 0.5).astype(F32)
+        star_s = _star(max(2, int(R * 0.05)))
+        star_m = _star(max(3, int(R * 0.09)))
+        star_l = _star(max(6, int(R * 0.3)), 0.6)
+        return dict(
+            R=R, cx=cx, cy=cy, h=h, w=w, n=n, zone=zone, area=G["area"], tone=tone,
+            t_on=t_on, t_off=t_off, fl_k=fl_k, fl_ph=fl_ph, cu=cu, cv=cv,
+            gtex=gtex, lab_idx=lab_idx, pxmin=pxmin, pxmax=pxmax, mold=mold,
+            lab2=lab2, alpha2=alpha2, ray_idx=idx, ray_w=wk, raymask=raymask.reshape(-1).astype(F32),
+            r2=r2.reshape(-1).astype(F32), cth=cth.astype(F32), sth=sth.astype(F32), rphase=rphase,
+            up=up, mote=mote, gx=gx, gy=gy, gxp=gxp, pcx=pcx, pcy=pcy,
+            star_s=star_s, star_m=star_m, star_l=star_l,
+        )
 
-    # ------------------------------------------------------------- frame layer
-    def _frame(self, u, v, rho, th, R, sc, asp):
-        h, w = u.shape
-        cov = np.zeros((h, w), F32)
-        sl = np.zeros((h, w), F32)
+    # ------------------------------------------------------------ pane light
+    def _pane_light(self, tau):
+        dti = (tau - self.t_on) % T_LOOP
+        dte = (tau - self.t_off) % T_LOOP
+        lit = dti < dte
+        ang = TAU * tau / T_LOOP
+        cloud = 0.8 + 0.34 * nz.value2(self.cu * 1.3 + 1.6 * math.cos(ang),
+                                       self.cv * 1.3 + 1.6 * math.sin(ang), self.seed + 3)
+        g = float(gain(tau))
+        catch = np.clip(dti / 0.08, 0.0, 1.0)
+        flash = 1.2 * (1.0 - np.exp(-dti / 0.03)) * np.exp(-dti / 0.3)
+        L_lit = self.tone * cloud * g * catch + flash
+        emb = 0.75 * np.exp(-dte / 0.35) + 0.25 * np.exp(-dte / 2.4) * (
+            0.7 + 0.3 * np.sin(TAU * self.fl_k * tau / T_LOOP + self.fl_ph))
+        L_emb = self.tone * cloud * gain(self.t_off) * emb
+        return np.where(lit, L_lit, L_emb).astype(F32), dti
 
-        def stroke(d, wk, br, mask=None):
-            c = np.clip((HW[wk] * sc / R - d) * R + 0.5, 0.0, 1.0).astype(F32)
-            if mask is not None:
-                c = c * mask
-            np.maximum(cov, c, out=cov)
-            np.maximum(sl, c * br, out=sl)
-
-        # main ring, outer moulding and voussoir joints
-        stroke(np.abs(rho - 1.0), "M", 1.0)
-        stroke(np.abs(rho - 1.12), "m", 0.9)
-        band = ((rho > 1.0) & (rho < 1.12)).astype(F32)
-        phi, _ = _fold(th, 32, UP + TAU / 64)
-        stroke(np.abs(rho * np.sin(phi)), "h", 0.6, band)
-        # square bay
-        S = 1.2
-        U = (w * 0.5) * asp / R
-        Vv = (h * 0.5) / R
-        box = np.maximum(np.abs(u), np.abs(v))
-        stroke(np.abs(box - S), "m", 0.75)
-        # spandrel quatrefoils
-        dd = 1.375 / math.sqrt(2.0)
-        for sx_ in (-1, 1):
-            for sy_ in (-1, 1):
-                qx = u - sx_ * dd
-                qy = v - sy_ * dd
-                q = np.hypot(qx, qy)
-                psi = np.arctan2(qy, qx) - math.pi / 4
-                b = TAU / 4
-                psi = psi - b * np.floor(psi / b + 0.5)
-                stroke(np.abs(np.hypot(q * np.cos(psi) - 0.06, q * np.sin(psi)) - 0.068), "t", 0.8)
-                stroke(np.abs(q - 0.022), "h", 0.7)
-        # flanking two-light lancets
-        side_tone = np.zeros((h, w), F32)
-        room = U - S
-        if room > 0.42:
-            hwl = min(0.32, room * 0.3)
-            for sgn in (-1, 1):
-                uc = sgn * (S + room * 0.5)
-                apex = min(Vv - 0.14, 1.1)
-                vs = apex - math.sqrt(3.0) * hwl
-                bottom = -Vv - 0.2
-                du = u - uc
-                body = (np.abs(du) < hwl) & (v < vs) & (v > bottom)
-                dl_ = np.hypot(du + hwl, v - vs)
-                dr_ = np.hypot(du - hwl, v - vs)
-                head = (v >= vs) & (dl_ < 2 * hwl) & (dr_ < 2 * hwl)
-                inside = body | head
-                jamb = np.where((v < vs) & (v > bottom), np.abs(np.abs(du) - hwl), 9.0)
-                arc = np.where((v >= vs) & (du <= 0), np.abs(dr_ - 2 * hwl), 9.0)
-                arc = np.minimum(arc, np.where((v >= vs) & (du > 0), np.abs(dl_ - 2 * hwl), 9.0))
-                stroke(np.minimum(jamb, arc), "m", 0.85)
-                # two lights with pointed heads + central mullion
-                hws = hwl * 0.5
-                vs2 = vs - 0.18
-                sub_apex = vs2 + math.sqrt(3.0) * hws
-                stroke(np.where((v < sub_apex - 0.02) & (v > bottom), np.abs(du), 9.0), "t", 0.8)
-                key = np.zeros((h, w), np.int64)
-                for j, sub in enumerate((-1, 1)):
-                    d2 = du - sub * hws
-                    a_l = np.hypot(d2 + hws, v - vs2)
-                    a_r = np.hypot(d2 - hws, v - vs2)
-                    arc_s = np.where((v >= vs2) & (d2 <= 0), np.abs(a_r - 2 * hws), 9.0)
-                    arc_s = np.minimum(arc_s, np.where((v >= vs2) & (d2 > 0), np.abs(a_l - 2 * hws), 9.0))
-                    stroke(arc_s, "t", 0.8)
-                    inl = ((np.abs(d2) < hws) & (v < vs2)) | ((v >= vs2) & (a_l < 2 * hws) & (a_r < 2 * hws))
-                    key += inl * (j + 1)
-                # oculus above the lights
-                oc_v = vs + 0.62 * hwl
-                orr = min(0.44 * hwl, 0.22 - 0.25 * hwl)
-                q = np.hypot(du, v - oc_v)
-                if orr * R > 4.0:
-                    stroke(np.abs(q - orr), "t", 0.85)
-                    key += (q < orr) * 7
-                # glass: flat tone per light, stepping down the lancet in panels
-                panel = np.floor((vs2 - v) / 0.5).astype(np.int64)
-                hq = _hash01(key * 131 + panel * 7 + (sgn > 0), 99)
-                tone = 0.16 + 0.22 * hq + 0.12 * (key == 7)
-                side_tone = np.where(inside, tone, side_tone).astype(F32)
-        return cov, sl, side_tone
+    # ------------------------------------------------------------------ stars
+    def _stamp(self, lum, x, y, val, star):
+        oy, ox, wt = star
+        h, w = lum.shape
+        xi = np.rint(x).astype(np.int64)[:, None] + ox[None, :]
+        yi = np.rint(y).astype(np.int64)[:, None] + oy[None, :]
+        vv = np.asarray(val, F32)[:, None] * wt[None, :]
+        m = (xi >= 0) & (xi < w) & (yi >= 0) & (yi < h)
+        np.add.at(lum.reshape(-1), (yi * w + xi)[m], vv[m])
 
     # ----------------------------------------------------------------- render
-    def _light(self, tau):
-        """Periodic light field over the disc pixels (clouds + rotating sun beam)."""
-        ang = TAU * tau / T_LOOP
-        u, v, th = self.u_d, self.v_d, self.th_d
-        c1 = nz.value2(u * 1.4 + 1.7 * math.cos(ang), v * 1.4 + 1.7 * math.sin(ang), self.seed + 1)
-        c2 = nz.value2(u * 2.6 - 1.3 * math.sin(ang), v * 2.6 + 1.3 * math.cos(ang), self.seed + 2)
-        cloud = 0.62 * c1 + 0.38 * c2
-        sun = UP - ang
-        sweep = 0.5 + 0.5 * np.cos(th - sun)
-        return (0.25 + 0.55 * cloud + 0.75 * sweep ** 4).astype(F32), sun
-
     def render(self, f, t):
         tau = t % T_LOOP
-        seg = int(tau // SEG) % len(DESIGNS)
-        lt = tau - seg * SEG
-        R = self.R
-        rho, th = self.rho_d, self.th_d
-        cov, sl, tone, og = self.designs[seg]
-        morph_p = None
-        rb = 0.0
-        if lt > SEG - MORPH:
-            p = (lt - (SEG - MORPH)) / MORPH
-            morph_p = p
-            nxt = (seg + 1) % len(DESIGNS)
-            e = float(mx.ease_in_out(p))
-            rb = -0.06 + 1.12 * e
-            swirl = (1.0 - float(mx.ease_out_cubic(p))) * (TAU / 8.0) * 1.2
-            idx = np.flatnonzero(rho < rb)
-            if idx.size:
-                c2, s2, t2 = eval_design(DESIGNS[nxt], rho[idx], th[idx], R, UP - swirl, self.sc, self.seed)
-                cov = cov.copy()
-                sl = sl.copy()
-                tone = tone.copy()
-                cov[idx] = c2
-                sl[idx] = s2
-                tone[idx] = t2
-                C = self.frame_cov.copy()
-                C.reshape(-1)[self.disc] = np.maximum(C.reshape(-1)[self.disc], cov)
-                og = orient_glyphs(C, self.rows, self.cols, self.sy, self.sx)
-        # ----- light
-        L, sun = self._light(tau)
-        intro_stone = float(mx.smoothstep(0.0, 1.3, t))
-        intro_glass = float(mx.smoothstep(0.7, 3.2, t))
-        glass = tone * L * (0.55 * intro_glass)
-        stone = sl * intro_stone
-        # ----- scan bar: bloom under / behind the lamp, ignition at the centre
-        ig = 0.0
+        L, dti = self._pane_light(tau)
         b = f.bar
-        if b is not None and b.active and b.strength > 0:
-            rel = (b.x - self.cx / self.w) / (R / f.aspect / self.w)
-            ig = float(b.strength * math.exp(-(rel / 1.1) ** 2))
-            dx = self.xpage_d - b.x
-            core = np.exp(-0.5 * (dx / max(b.width * 1.8, 1e-3)) ** 2)
-            after = np.where(dx < 0, np.exp(dx / 0.14), 0.0)
-            glass = glass * (1.0 + 2.6 * ig + 1.8 * core + 1.1 * after * b.strength)
-        lum_d = glass * (1.0 - cov) + stone
-        # ----- morph ring of light
-        if morph_p is not None:
-            amp = math.sin(math.pi * morph_p)
-            ring = np.exp(-(((rho - rb) * R) / 1.8) ** 2) * (1.2 * amp)
-            halo = np.exp(-np.abs((rho - rb) * R) / 7.0) * (0.22 * amp) * (rho < rb + 0.3)
-            lum_d = np.maximum(lum_d, ring) + halo
-        # ----- static frame + flanking lancets
+        ig = 0.0
+        bar_on = b is not None and b.active and b.strength > 0
+        if bar_on:
+            bx = float(b.x)
+            dist = np.maximum(np.maximum(self.pxmin - bx, bx - self.pxmax), 0.0)
+            cross = np.exp(-0.5 * (dist / (1.3 * b.width)) ** 2)
+            after = np.where(self.pxmax < bx, np.exp(-(bx - self.pxmax) / 0.1), 0.0)
+            L = L + b.strength * (1.3 * cross + 0.55 * after)
+            ig = float(b.strength * math.exp(-((bx - 0.5) / 0.3) ** 2))
+        Lx = np.append(L, F32(0.0))
         lum = f.lum
-        side_light = (0.75 + 0.25 * math.sin(TAU * tau / T_LOOP * 2.0 + 1.0)) * intro_glass * (1.0 + 2.0 * ig)
-        np.multiply(self.side_tone, side_light, out=lum)
-        lum *= 1.0 - self.frame_cov
-        lum += self.frame_sl * intro_stone
-        flat = lum.reshape(-1)
-        flat[self.disc] = lum_d
-        # ----- rays streaming out of the sunlit rim
-        E = np.bincount(self.rim_bins, weights=glass[self.rim] * (1.0 - cov[self.rim]), minlength=NBINS)
-        E = (E / self.rim_count).astype(F32)
-        E = (np.roll(E, 1) + 2.0 * E + np.roll(E, -1)) * 0.25
-        E = np.maximum(E - (0.13 - 0.1 * ig), 0.0) * 2.2
-        ro = self.rho_o
-        fall = np.exp(-(ro - 1.0) / 0.75)
-        pulse = 0.55 + 0.45 * np.sin(TAU * (ro * 1.2 - tau / T_LOOP * 10.0) + self.ray_phase[self.bin_o])
-        rays = E[self.bin_o] * self.ray_gain[self.bin_o] * fall * pulse * self.ray_mask_o
-        rays = rays * (1.0 + 2.0 * ig) + self.glow_o * (0.05 + 0.3 * ig) * intro_glass
-        flat[self.out] += rays
-        # ----- crisp stroke glyphs where the mapper would hatch over stone
-        if ig < 0.3 and intro_stone > 0.5:
-            glyph, ccov, coh = og
-
-            def fix(chars, ink, lock, glyph=glyph, ccov=ccov, coh=coh):
-                m = (ccov > 0.2) & (coh > 0.35) & np.isin(chars, HATCH)
-                chars[m] = glyph[m]
-                np.maximum(ink, np.where(m, 0.9, 0.0).astype(F32), out=ink)
-
-            f.custom(fix)
-        # ----- caption rides in the plate subtitle
-        D = DESIGNS[seg if (morph_p is None or morph_p < 0.5) else (seg + 1) % len(DESIGNS)]
-        self.SUBTITLE = "fenestra rotunda  -  fig. %s  %s" % (D["fig"], D["name"].lower())
+        np.multiply(Lx[self.lab_idx], self.gtex, out=lum)
+        mean_l = float((L * self.area).sum() / max(float(self.area.sum()), 1.0))
+        lum += self.mold * (0.03 + 0.2 * min(mean_l, 1.2))
+        # ---- god rays
+        E = np.maximum(Lx[self.lab2] * self.alpha2 - 0.2, 0.0)
+        acc = np.zeros_like(E)
+        for wk, ix in zip(self.ray_w, self.ray_idx):
+            acc += wk * E[ix]
+        ang = TAU * tau / T_LOOP
+        dn = nz.value2(self.cth * 5.0 + 1.4 * math.cos(ang), self.sth * 5.0 + 1.4 * math.sin(ang), self.seed + 9)
+        puff = 0.5 + 0.5 * np.sin(TAU * (self.r2 * 1.3 - 4.0 * tau / T_LOOP) + 6.0 * self.rphase)
+        dust = (0.25 + 1.1 * dn * dn) * (0.7 + 0.3 * puff)
+        rays2 = acc * dust * self.raymask * (2.4 * (1.0 + 1.4 * ig))
+        rays = rays2[self.up].reshape(lum.shape)
+        lum += rays
+        # ---- dust motes glittering in the beams
+        m = self.mote
+        mx_ = m["x"] + m["ax"] * np.sin(m["kx"] * ang + m["px"])
+        my_ = m["y"] + m["ay"] * np.sin(m["ky"] * ang + m["py"])
+        xi = np.clip(mx_.astype(np.int64), 0, self.w - 1)
+        yi = np.clip(my_.astype(np.int64), 0, self.h - 1)
+        tw = (0.5 + 0.5 * np.sin(m["kt"] * ang + m["pt"])) ** 8
+        mv = rays[yi, xi] * m["g"] * (0.9 + 3.5 * tw)
+        np.maximum.at(lum, (yi, xi), mv.astype(F32))
+        # ---- sparks: candles struck, blaze star, lamp glints
+        new = np.flatnonzero(dti < 0.45)
+        if new.size:
+            val = 1.4 * np.exp(-dti[new] / 0.12)
+            self._stamp(lum, self.pcx[new], self.pcy[new], val, self.star_s)
+        bl = math.exp(-((tau - 14.4) / 0.7) ** 2)
+        if bl > 0.02:
+            self._stamp(lum, np.array([self.cx - 0.5]), np.array([self.cy - 0.5]), np.array([1.6 * bl]), self.star_l)
+        if bar_on:
+            gi = b.strength * np.exp(-0.5 * ((self.gxp - b.x) / (2.0 * b.width)) ** 2)
+            ph = nz.hash2(np.arange(gi.size), np.full(gi.size, int(t * 12.0)), self.seed + 10)
+            tw = (ph >> np.uint32(24)).astype(F32) / 255.0
+            gi = gi * (0.3 + 1.2 * tw * tw)
+            sel = np.flatnonzero(gi > 0.08)
+            if sel.size:
+                self._stamp(lum, self.gx[sel], self.gy[sel], 1.5 * gi[sel], self.star_m)
