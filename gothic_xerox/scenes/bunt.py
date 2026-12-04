@@ -8,8 +8,8 @@ geometry (bars, a wedge, a disc, a megaphone, a crowd of raised fists).
 POSTER LAYOUT (rows, top -> bottom)
     plate marks | kicker  В С Е   Н А   У Л И Ц Ы | the word БУНТ! (~45 %
     of the page height, 88 % of its width) | speed wedge | ticker band with
-    the megaphone at its right end | the crowd zone: a line-halftone disc
-    and haze behind black, rim-lit raised fists | caption.
+    the megaphone at its right end | the crowd zone: two diagonal beams, a
+    rising disc and haze behind black, rim-lit raised fists | caption.
 
 STORYBOARD (40 s, seamless loop on t mod 40)
    0.0  black page; crop marks, registration targets and a grey step wedge
@@ -19,12 +19,12 @@ STORYBOARD (40 s, seamless loop on t mod 40)
    2.8  SLAM Н   radial speed lines + a shock ring, and ink drops that fly
    3.6  SLAM Т   up and splat above the word (big ones drip back down).
    4.6  SLAM !   (the hardest hit)
-   5.3  geometry sweeps in behind the word: a wide mid-tone diagonal bar
-        and a thin dashed one; the speed wedge stabs in under the word;
-        the kicker types itself.
+   5.3  geometry sweeps in: a wide mid-tone diagonal beam and a thin dashed
+        one slice up through the (still empty) crowd zone; the speed wedge
+        stabs in under the word; the kicker types itself.
    7.0  the megaphone slides in and pulses sound arcs; the ticker rules
         draw and "БУНТ · МЯТЕЖ · ВОССТАНИЕ ·" pours out of it, crawling left.
-   8.6  a line-halftone disc rises behind the crowd zone, haze glows up.
+   8.6  a big disc rises behind the crowd zone, haze glows up.
    9.6  the crowd rises: raised fists, black with a rim of light, pump to
         a 116 bpm chant.
   12.5  the word lifts off the page as a 3D slab: extrudes (shaded sides),
@@ -47,11 +47,13 @@ TECHNIQUE
     letter coverage with a hard gain.  It knocks the background out to
     pure black about 1 cell around every letter and fills counters,
     crotches and stencil gaps.
-  * The background geometry never shares the letters' texture.  The wide
-    bar is a flat mid tone ('x' fill), the thin bar is dashed, the crowd
-    zone is a line halftone (one horizontal line per cell row, thickness =
-    tone, so it maps to '-' '=' '#'), and the fists are black holes in it
-    with a 1 px rim light so they also read against the black page.
+  * The background geometry never shares the letters' texture and stays
+    out of the word band, so counters remain pure black.  The beams are a
+    flat ':'/'+' tone and a dashed stroke.  The disc is a flat 'x'/'X' tone
+    and the haze makes ramp rows.  Fists are black holes cut through all
+    of it, with a 1 px rim light so they also read against the black page.
+    GLYPH_SET drops '<' '>' '~' from the engine default: on thin horizontal
+    strokes they win by a hair over '=' / '-' and read as noise.
   * Slams: per-letter bitmaps sampled with a separable bilinear lookup.
     The scale is axis-aligned, so each frame costs two 1-D gathers.
   * 3D slab: orthographic projection of the rotated word plane.  The face
@@ -702,7 +704,7 @@ class Plate(Scene):
             np.maximum(dil[:, :-1], cm[:, 1:], out=dil[:, :-1])
             np.maximum(dil[1:], cm[:-1], out=dil[1:])
             np.maximum(dil[:-1], cm[1:], out=dil[:-1])
-            rim = (dil - cm) * (0.55 + 0.45 * np.maximum(zb, zone))
+            rim = (dil - cm) * (0.75 + 0.3 * np.maximum(zb, zone))
             zb *= 1.0 - cm
             zone *= 1.0 - cm
             np.maximum(zb, rim, out=zb)
